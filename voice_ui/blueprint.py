@@ -483,14 +483,6 @@ def create_voice_blueprint(system_message: str):
             print("mail speech")
             conversation = gmail.get_thread(thread_id)
 
-            # This is intentionally recorded before translation or browser TTS.
-            # An oversized, malformed, or otherwise troublesome conversation should
-            # not trap the user in a repeated playback loop.
-            gmail.record_read_attempt([
-                message["gmail_message_id"]
-                for message in conversation["messages"]
-            ])
-
             original = conversation["latest"]
             body = original["body"].strip()
 
@@ -599,6 +591,23 @@ with a complete sentence.
         except Exception:
             return jsonify({
                 "error": "Could not save playback history."
+            }), 500
+
+    @bp.post("/mail/<thread_id>/read-attempt")
+    @require_mail_access
+    def mail_read_attempt(thread_id):
+        try:
+            conversation = gmail.get_thread(thread_id)
+            gmail.record_read_attempt([
+                message["gmail_message_id"]
+                for message in conversation["messages"]
+            ])
+            return "", 204
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 404
+        except Exception:
+            return jsonify({
+                "error": "Could not save mail playback history."
             }), 500
         
     return bp

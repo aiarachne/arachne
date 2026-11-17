@@ -497,7 +497,6 @@ async function sendEconomyText(inputText, {
 	}
 	
 	const finalChunk = decoder.decode();
-	if (!ownsMailPlayback(controller, epoch)) return;
 	if (finalChunk) {
 	    result += finalChunk;
 	    appendMessageText(assistantMessage, finalChunk);
@@ -1058,6 +1057,118 @@ function mailUrl(template, threadId) {
   return template.replace("THREAD_ID", encodeURIComponent(threadId));
 }
 
+const mailPrefetch = {
+  conversations: new Map(),
+  bodies: new Map(),
+  generation: 0,
+  maxAhead: 3,
+
+  reset() {
+    this.generation += 1;
+    this.conversations.clear();
+    this.bodies.clear();
+  },
+
+  conversation(threadId) {
+    if (!this.conversations.has(threadId)) {
+      this.conversations.set(threadId, fetch(
+        mailUrl(window.VOICE_ENDPOINTS.mailConversation, threadId)
+      ).then(async response => {
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || "Could not load conversation.");
+        }
+        return data;
+      }));
+    }
+
+    return this.conversations.get(threadId);
+  },
+
+  body(threadId) {
+    if (this.bodies.has(threadId)) return this.bodies.get(threadId);
+
+    const entry = {
+      chunks: [],
+      complete: false,
+	error: null,
+	revision: 0,
+      changed: null,
+
+	wake() {
+	    this.revision += 1;
+	    const resolve = this.changed;
+	    this.changed = null;
+	    resolve?.();
+	},
+	
+	waitForChange(revision) {
+	    if (this.complete || this.error || this.revision !== revision) {
+		return Promise.resolve();
+	    }
+	    
+	    return new Promise(resolve => {
+		this.changed = resolve;
+		
+		if (this.complete || this.error || this.revision !== revision) {
+		    this.changed = null;
+		    resolve();
+		}
+	    });
+	}
+    };
+
+    entry.promise = fetch(
+      mailUrl(window.VOICE_ENDPOINTS.mailSpeech, threadId)
+    ).then(async response => {
+      if (!response.ok || !response.body) {
+        throw new Error(await response.text() || "Could not prepare email speech.");
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        const chunk = decoder.decode(value, { stream: true });
+        if (chunk) {
+          entry.chunks.push(chunk);
+          entry.wake();
+        }
+      }
+
+      const finalChunk = decoder.decode();
+      if (finalChunk) {
+        entry.chunks.push(finalChunk);
+      }
+
+      entry.complete = true;
+      entry.wake();
+    }).catch(error => {
+      entry.error = error;
+      entry.wake();
+    });
+
+    this.bodies.set(threadId, entry);
+    return entry;
+  },
+
+  prefetch(queue) {
+    for (const summary of queue.slice(0, this.maxAhead)) {
+      this.conversation(summary.thread_id)
+        .then(() => this.body(summary.thread_id))
+        .catch(error => console.warn("Mail prefetch failed:", error));
+    }
+  },
+
+  remove(threadId) {
+    this.conversations.delete(threadId);
+    this.bodies.delete(threadId);
+  }
+};
+
 function spokenHeader(value) {
   return (value || "")
     // “Jane Doe <jane@example.com>” -> “Jane Doe”
@@ -1092,7 +1203,8 @@ async function loadMailQueue() {
   if (!response.ok) throw new Error(data.error || "Could not load inbox.");
 
   state.mailQueue = data.conversations || [];
-  state.mailCurrent = null;
+    state.mailCurrent = null;
+    mailPrefetch.prefetch(state.mailQueue);
 }
 
 async function playNextMail({ markCurrent = true } = {}) {
@@ -1126,45 +1238,31 @@ async function playNextMail({ markCurrent = true } = {}) {
 
         if (!ownsMailPlayback(controller, epoch)) return;
 
-	// Do not remove it until the speech endpoint has responded, because that
-	// endpoint is where the server records the reading attempt.
-        const summary = state.mailQueue[0];
+	// Claim synchronously, before awaiting metadata. Thus another Play-next
+	// invocation cannot select this same thread.
+	const summary = state.mailQueue.shift();
 
-        if (!summary) {
-            state.mailCurrent = null;
-            addMessage("assistant", "Your inbox queue is complete.");
-            speakText("Your inbox queue is complete.");
-            setStatus("Inbox complete.");
-            return;
-        }
+	if (!summary) {
+	    state.mailCurrent = null;
+	    addMessage("assistant", "Your inbox queue is complete.");
+	    speakText("Your inbox queue is complete.");
+	    setStatus("Inbox complete.");
+	    return;
+	}
 
-        setStatus("Loading conversation…");
-
-        const response = await fetch(
-            mailUrl(
-                window.VOICE_ENDPOINTS.mailConversation,
-                summary.thread_id
-            ),
-            { signal }
-        );
-
-	if (!ownsMailPlayback(controller, epoch)) return;
+	mailPrefetch.prefetch(state.mailQueue);
 	
-        const conversation = await response.json();
-
-        if (!response.ok) {
-            throw new Error(
-                conversation.error || "Could not load conversation."
-            );
-        }
-
+	setStatus("Loading conversation…");
+	
+	const conversation = await mailPrefetch.conversation(summary.thread_id);
+	
         if (!ownsMailPlayback(controller, epoch)) return;
 
 	state.mailCurrent = {
 	    ...conversation,
 	    unread: summary.unread
 	};
-
+	
 	const latest = state.mailCurrent.latest;
 
 	const header = [
@@ -1184,73 +1282,37 @@ async function playNextMail({ markCurrent = true } = {}) {
 	});
 	
 	speaker = createMailSpeaker(controller, epoch);
+
+	// Deliberately do not await: playback should not wait on SQLite/Gmail.
+	fetch(
+	    mailUrl(window.VOICE_ENDPOINTS.mailReadAttempt, summary.thread_id),
+	    { method: "POST" }
+	).catch(error => console.warn("Could not record read attempt:", error));
+	
 	speaker.write(header + " ");
 
 	setStatus("Preparing spoken email…");
 	
-	const speechUrl = new URL(
-	    mailUrl(
-		window.VOICE_ENDPOINTS.mailSpeech,
-		summary.thread_id
-	    ),
-	    window.location.href
-	);
-
-	speechUrl.searchParams.set(
-	    "message_id",
-	    conversation.latest.gmail_message_id
-	);
+	const body = mailPrefetch.body(summary.thread_id);
+	let chunkIndex = 0;
 	
-	const speechResponse = await fetch(speechUrl, { signal });
-
-	if (!ownsMailPlayback(controller, epoch)) return;
-	
-	// The server records this as attempted before translating it.
-	state.mailQueue.shift();
-	
-	if (!speechResponse.ok || !speechResponse.body) {
-	    const error = await speechResponse.text();
-	    
-	    // Do not leave the header message looking unfinished.
-	    appendMessageText(
-		assistantMessage,
-		"\n\n[Email body could not be prepared.]"
-	    );
-	    finalizeMessage(assistantMessage);
-	    
-	    // Finish speaking the already-queued header.
-	    speaker.finish();
-
-	    await speaker.done;
-
-	    if (!ownsMailPlayback(controller, epoch)) return;
-
-	    setStatus("Ready.");
-	    
-	    throw new Error(error || "Could not prepare email speech.");
-	}
-
-	const reader = speechResponse.body.getReader();
-	const decoder = new TextDecoder();
-
 	while (true) {
-	    const { done, value } = await reader.read();
 	    if (!ownsMailPlayback(controller, epoch)) return;
-	    if (done) break;
 	    
-	    const chunk = decoder.decode(value, { stream: true });
-	    
-	    if (chunk) {
+	    while (chunkIndex < body.chunks.length) {
+		const chunk = body.chunks[chunkIndex++];
 		appendMessageText(assistantMessage, chunk);
 		speaker.write(chunk);
 	    }
+	    
+	    if (body.error) throw body.error;
+	    if (body.complete) break;
+	    
+	    const revision = body.revision;
+	    await body.waitForChange(revision);
 	}
 	
-	const finalChunk = decoder.decode();
-	if (finalChunk) {
-	    appendMessageText(assistantMessage, finalChunk);
-	    speaker.write(finalChunk);
-	}
+	mailPrefetch.prefetch(state.mailQueue);
 	
 	finalizeMessage(assistantMessage);
 	speaker.finish();
@@ -1258,6 +1320,8 @@ async function playNextMail({ markCurrent = true } = {}) {
 	await speaker.done;
 
 	if (!ownsMailPlayback(controller, epoch)) return;
+
+	mailPrefetch.remove(summary.thread_id);
 
 	setStatus("Ready.");
 
@@ -1293,8 +1357,8 @@ async function playNextMail({ markCurrent = true } = {}) {
 }
 
 async function archiveCurrentMail() {
-    stopMailPlayback();
-    
+  stopMailPlayback();
+
   if (!state.mailCurrent) {
     await playNextMail({ markCurrent: false });
     return;
@@ -1310,6 +1374,15 @@ async function archiveCurrentMail() {
   if (!response.ok) {
     throw new Error(await response.text());
   }
+
+  // Crucial: do not let a not-yet-claimed queue entry play after archive.
+  state.mailQueue = state.mailQueue.filter(
+    item => item.thread_id !== threadId
+  );
+  mailPrefetch.remove(threadId);
+  state.mailCurrent = null;
+
+  mailPrefetch.prefetch(state.mailQueue);
 
   speakText("Archived.");
   await playNextMail({ markCurrent: false });

@@ -216,7 +216,11 @@
 	) | tojson }},
 	mailSpeech: {{ url_for(
 	    'voice_ui.mail_speech', thread_id='THREAD_ID'
-	) | tojson }}
+	) | tojson }},
+	mailReadAttempt: {{ url_for(
+	    'voice_ui.mail_read_attempt', thread_id='THREAD_ID'
+	) | tojson }},
+
     };
   </script>
 
