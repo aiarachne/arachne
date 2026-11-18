@@ -26,6 +26,7 @@ DRAFTS_FOLDER = os.getenv("GMAIL_DRAFTS_FOLDER", "[Gmail]/Drafts")
 _inbox_cache = {"expires": 0, "value": None}
 
 ARCHIVE_FOLDER = "aiarchive"
+ALL_MAIL_FOLDER = '"[Gmail]/All Mail"'
 
 PLAYBACK_DB = Path(".cache/mail-playback.sqlite3")
 
@@ -337,38 +338,70 @@ def mark_thread_read(thread_id):
 
 
 def archive_thread(thread_id):
-    """Label a Gmail thread aiarchive and remove it from Inbox."""
-    client = connect()  # selects INBOX
+    """Archive exact Inbox messages in a Gmail thread."""
+    client = connect()  # initially selects INBOX
     try:
-        messages = _thread_messages(client, thread_id)
-        if not messages:
+        inbox_messages = _thread_messages(client, thread_id)
+        if not inbox_messages:
             raise ValueError("Conversation was not found in Inbox")
 
-        uid_set = ",".join(message["uid"] for message in messages)
+        gmail_message_ids = [
+            message["gmail_message_id"]
+            for message in inbox_messages
+        ]
 
-        # Gmail custom labels are IMAP folders. Create it if necessary.
-        status, response = client.create(ARCHIVE_FOLDER)
-        if status not in {"OK", "NO"}:
+        status, response = client.select(ALL_MAIL_FOLDER)
+        if status != "OK":
             raise RuntimeError(
-                f"Could not create archive label {ARCHIVE_FOLDER!r}: {response!r}"
+                f"Could not select All Mail: {response!r}"
             )
 
-        # Retain a traceable system-specific label.
-        status, response = client.uid(
-            "store", uid_set, "+X-GM-LABELS.SILENT", f"({ARCHIVE_FOLDER})"
-        )
-        if status != "OK":
-            raise RuntimeError(f"Could not apply archive label: {response!r}")
+        all_mail_uids = []
+        for gmail_message_id in gmail_message_ids:
+            status, data = client.uid(
+                "search", None, "X-GM-MSGID", gmail_message_id
+            )
+            if status != "OK":
+                raise RuntimeError(
+                    f"Could not find message in All Mail: {data!r}"
+                )
+            all_mail_uids.extend(data[0].split())
 
-        # Gmail archive = remove Inbox label.
-        status, response = client.uid(
-            "store", uid_set, "-X-GM-LABELS.SILENT", r"(\Inbox)"
+        if not all_mail_uids:
+            raise RuntimeError("No Inbox messages found in All Mail")
+
+        uid_set = b",".join(all_mail_uids).decode("ascii")
+
+        status, before = client.uid(
+            "fetch", uid_set, "(UID X-GM-MSGID X-GM-LABELS)"
         )
+
+        status, response = client.uid(
+            "store", uid_set, "-X-GM-LABELS", r"(\Inbox)"
+        )
+
         if status != "OK":
             raise RuntimeError(f"Could not remove Inbox label: {response!r}")
 
-        _inbox_cache["value"] = None
-        _inbox_cache["expires"] = 0
+        status, after = client.uid(
+            "fetch", uid_set, "(UID X-GM-MSGID X-GM-LABELS)"
+        )
+
+        # Verify from the actual INBOX mailbox.
+        status, response = client.select("INBOX")
+        if status != "OK":
+            raise RuntimeError(f"Could not reselect Inbox: {response!r}")
+
+        for gmail_message_id in gmail_message_ids:
+            status, data = client.uid(
+                "search", None, "X-GM-MSGID", gmail_message_id
+            )
+            if status != "OK":
+                raise RuntimeError(f"Could not verify archive: {data!r}")
+            if data[0]:
+                raise RuntimeError(
+                    f"Message remains in Inbox: {gmail_message_id}"
+                )
 
     finally:
         client.logout()

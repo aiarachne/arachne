@@ -493,7 +493,6 @@ def create_voice_blueprint(system_message: str):
                     "error": "This email is too large for the speech translator."
                 }), 413
 
-            print("AA")
             summarize = len(body) > 12_000
             output_limit = 900 if summarize else 4000
 
@@ -528,7 +527,6 @@ The listener is James Rising.
 Keep the response below approximately {output_limit - 150} tokens and end
 with a complete sentence.
 """.strip()
-            print("BB")
 
             upstream = client.chat.completions.create(
                 model="gpt-5.4-mini",
@@ -553,7 +551,6 @@ with a complete sentence.
                 "error": "Could not start email speech translation."
             }), 502
 
-        print("CC")
         
         def generate():
             try:
