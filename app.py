@@ -127,7 +127,7 @@ def completion_api(custom_system=None, custom_model=None, custom_context=""):
 
     return streaming.stream_events(input_text, past_messages, data['log_filename'], history_text,
                                    custom_system=custom_system, custom_model=custom_model,
-                                   user_id=(myuser_id if myuser_id != user_id else None))
+                                   user_id=myuser_id)
 
 ## Custom AIs
 
