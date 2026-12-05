@@ -1,0 +1,31 @@
+{
+  "iteration": 3,
+  "status": "incomplete",
+  "checkpoint": "/Users/admin/projects/arachne/web-state/c2d4836715798014606a9911/iterations/0003/checkpoint",
+  "applied_commands": [
+    {
+      "op": "write",
+      "path": "index.html"
+    }
+  ],
+  "errors": [],
+  "warnings": [
+    "Screenshot captured, but visual review is not configured."
+  ],
+  "interactions": [
+    {
+      "action": "assert_visible",
+      "status": "passed"
+    }
+  ],
+  "screenshot": "/Users/admin/projects/arachne/web-state/c2d4836715798014606a9911/iterations/0003/final.png",
+  "visual_review": null,
+  "review_status": "not_configured",
+  "accounting": {
+    "iterations": 3,
+    "elapsed_seconds": 11.550670862197876,
+    "charged_or_reserved_usd": 0,
+    "unknown_cost_calls": 0
+  },
+  "report_path": "/Users/admin/projects/arachne/web-state/c2d4836715798014606a9911/iterations/0003/report.json"
+}

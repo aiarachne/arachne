@@ -1,0 +1,14 @@
+body {
+  font-family: Arial, sans-serif;
+  text-align: center;
+  margin: 50px;
+}
+#testButton {
+  padding: 10px 20px;
+  font-size: 16px;
+}
+#output {
+  margin-top: 20px;
+  font-size: 18px;
+  color: green;
+}

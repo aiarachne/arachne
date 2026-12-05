@@ -1,0 +1,32 @@
+body {
+  font-family: Arial, sans-serif;
+  text-align: center;
+  background-color: #111;
+  color: #eee;
+  margin: 0;
+  padding: 0;
+}
+h1 {
+  margin: 20px 0;
+}
+#gameCanvas {
+  background-color: #222;
+  border: 2px solid #444;
+  display: block;
+  margin: 0 auto;
+}
+#controls {
+  margin: 20px;
+}
+#teleportButton {
+  padding: 10px 20px;
+  font-size: 18px;
+  background-color: #660;
+  color: #fff;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+}
+#teleportButton:hover {
+  background-color: #990;
+}

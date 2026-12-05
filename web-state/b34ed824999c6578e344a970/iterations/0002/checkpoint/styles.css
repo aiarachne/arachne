@@ -1,0 +1,18 @@
+body {
+  font-family: Arial, sans-serif;
+  text-align: center;
+  padding: 2em;
+  background-color: #f0f0f0;
+}
+h1 {
+  color: #333;
+}
+button {
+  padding: 0.5em 1em;
+  font-size: 1em;
+  margin: 1em;
+}
+#output {
+  margin-top: 1em;
+  color: #555;
+}

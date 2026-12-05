@@ -64,6 +64,20 @@
       </div>
     </section>
 
+    {% if config.web_authoring %}
+    <section class="web-authoring-panel" id="web-authoring-panel" hidden>
+      <div class="web-authoring-heading">
+	<h2>Austin’s creation</h2>
+	<span id="web-authoring-status"></span>
+      </div>
+      <iframe
+	id="web-preview"
+	title="Austin's interactive webpage"
+	sandbox="allow-scripts allow-forms"
+	></iframe>
+    </section>
+    {% endif %}
+
     <section class="composer">
       <form id="text-form">
         <label class="sr-only" for="text-input">Message</label>
@@ -220,7 +234,7 @@
 	mailReadAttempt: {{ url_for(
 	    'voice_ui.mail_read_attempt', thread_id='THREAD_ID'
 	) | tojson }},
-
+	webRun: {{ url_for('voice_ui.austin_web_run') | tojson }},
     };
   </script>
 

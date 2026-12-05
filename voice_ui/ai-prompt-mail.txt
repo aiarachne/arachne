@@ -1,4 +1,4 @@
-I recently developed a mail interface within my audio AI subsystem. Here is the current code:
+I developed a mail interface within my audio AI subsystem. Here is the current code:
 =====
 cat voice_ui/blueprint.py
 

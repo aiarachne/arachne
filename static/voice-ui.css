@@ -330,3 +330,31 @@ h1 {
 .driving-overlay-reopen[hidden] {
   display: none;
 }
+
+.web-authoring-panel {
+  margin-top: 1rem;
+  border: 1px solid #cad5df;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.web-authoring-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: .6rem 1rem;
+}
+
+.web-authoring-heading h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+#web-preview {
+  display: block;
+  width: 100%;
+  height: min(60vh, 620px);
+  border: 0;
+  background: white;
+}

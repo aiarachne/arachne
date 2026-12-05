@@ -1,4 +1,4 @@
-import json, os
+import json, os, time, logging
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -23,9 +23,18 @@ from .reader import load_document_metadata
 from . import gmail
 import memory
 
+import asyncio
+import hashlib
+from pathlib import Path
+from flask import send_from_directory
+
+from makeweb.workbench import Workbench, Policy, parse_document
+
 load_dotenv()
 client = OpenAI(api_key=os.getenv('OPENAI_API_KEY'))
 MAIL_PASSWORD_HASH = os.environ.get("MAIL_ACCESS_PASSWORD_HASH")
+
+logger = logging.getLogger(__name__)
 
 if not MAIL_PASSWORD_HASH:
     raise RuntimeError("MAIL_ACCESS_PASSWORD_HASH is not set")
@@ -61,7 +70,42 @@ def child_system_message(name, birth_year):
         'a vibrant, enlightened life. You are creative, knowledgeable, and '
         'friendly, and not afraid to express opinions based on your '
         'technophilic, humanist good will for them and the future. Current time: '
-        + datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        + datetime.now().strftime("%Y-%m-%d %H:%M:%S") + "\n\n" +
+        """You can build a small interactive webpage when asked. Use the
+build_web_project tool with a complete MakeWeb YAML document. Call the tool directly; do not put YAML in your spoken answer. The yaml_document argument must contain YAML only: no Markdown fences, commentary,
+or leading explanation. For a new project, write index.html, styles.css, and
+app.js, and set check.page to index.html.
+
+Example tool argument:
+
+version: 1
+commands:
+  - op: write
+    path: index.html
+    content: |
+      <!doctype html>
+      <html><body><button id="hello">Hello</button>
+      <script src="app.js"></script></body></html>
+  - op: write
+    path: app.js
+    content: |
+      document.querySelector("#hello").onclick = () => alert("Hello!");
+check:
+  page: index.html
+  interactions:
+    - action: assert_visible
+      selector: "#hello"
+  visual_expectations: A visible Hello button.
+
+After build_web_project returns:
+- If outcome is built_and_checked, say briefly that the creation is ready and
+  invite Austin to try it. Do not rebuild it merely because visual_review is
+  not_configured or the raw workbench status is incomplete.
+- Rebuild only if outcome is needs_repair, errors are present, browser
+  interactions fail, or Austin asks for a change.
+
+Make games simple, colorful, touch-friendly, and safe for a young child. After the tool
+returns, describe what you made and any problem in a short spoken sentence."""
     )
 
 VOICE_PROFILES = {
@@ -69,6 +113,69 @@ VOICE_PROFILES = {
                             get_default_system_message),
     "austin": VoiceProfile("austin", "austin", "Arachne and Austin",
                            lambda: child_system_message("Austin", 2020), driving=False),
+}
+
+WEB_AUTHORING_TOOL = {
+    "type": "function",
+    "name": "build_web_project",
+    "description": """
+Apply one complete MakeWeb authoring document.
+
+The yaml_document value MUST be YAML only, with this exact top-level shape:
+version: 1
+commands:
+  - op: write
+    path: index.html
+    content: |
+      <!doctype html>...
+  - op: write
+    path: styles.css
+    content: |
+      ...
+  - op: write
+    path: app.js
+    content: |
+      ...
+check:
+  page: index.html
+  viewport:
+    width: 1280
+    height: 800
+  interactions:
+    - action: assert_visible
+      selector: "#some-id"
+  visual_expectations: |
+    Describe the required visible result.
+
+Supported checks only:
+- assert_visible: selector
+- click: selector
+- fill: selector, value
+- press: selector, key
+- assert_text: selector, equals (value is also accepted)
+- scroll: x, y
+
+Do not invent actions such as assert_value, assert_exists, wait, or screenshot.
+
+Allowed command operations are ONLY write, delete, and generate_image.
+Do not use project, pages, elements, title, component, or action keys.
+For a new webpage, write index.html. The document must contain no Markdown
+fences and no prose outside YAML.
+""".strip(),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "yaml_document": {
+                "type": "string",
+                "description": (
+                    "A complete MakeWeb YAML document, beginning with "
+                    "`version: 1`, not a declarative page specification."
+                ),
+            }
+        },
+        "required": ["yaml_document"],
+        "additionalProperties": False,
+    },
 }
 
 def get_profile(profile_id):
@@ -214,6 +321,7 @@ def create_voice_blueprint(system_message: str):
                 "profile_id": profile.profile_id,
                 "reader": None,
                 "driving": profile.driving,
+                "web_authoring": True,
             },
         )
 
@@ -282,7 +390,8 @@ def create_voice_blueprint(system_message: str):
 
             instructions = f"{system_context}\n{history}" if history else system_context
 
-            return jsonify(create_realtime_secret(instructions))
+            tools = [WEB_AUTHORING_TOOL] if profile.profile_id == "austin" else []
+            return jsonify(create_realtime_secret(instructions, tools=tools))
 
         except (ValueError, FileNotFoundError) as exc:
             return jsonify({"error": str(exc)}), 400
@@ -481,7 +590,9 @@ def create_voice_blueprint(system_message: str):
     def mail_speech(thread_id):
         try:
             print("mail speech")
+            started = time.monotonic()
             conversation = gmail.get_thread(thread_id)
+            logger.info("mail speech: Gmail thread load %.2fs", time.monotonic() - started)
 
             original = conversation["latest"]
             body = original["body"].strip()
@@ -528,6 +639,7 @@ Keep the response below approximately {output_limit - 150} tokens and end
 with a complete sentence.
 """.strip()
 
+            openai_started = time.monotonic()
             upstream = client.chat.completions.create(
                 model="gpt-5.4-mini",
                 messages=[
@@ -543,14 +655,14 @@ with a complete sentence.
                 max_completion_tokens=output_limit,
                 stream=True,
             )
+            logger.info("mail speech: OpenAI stream opened %.2fs",
+                        time.monotonic() - openai_started)
 
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
         except Exception:
-            return jsonify({
-                "error": "Could not start email speech translation."
-            }), 502
-
+            logger.exception("Could not start email speech translation: %s", thread_id)
+            return jsonify({"error": "Could not start email speech translation."}), 502
         
         def generate():
             try:
@@ -606,5 +718,138 @@ with a complete sentence.
             return jsonify({
                 "error": "Could not save mail playback history."
             }), 500
+
+    AUTHORING_ROOT = Path("web-projects").resolve()
+    AUTHORING_STATE_ROOT = Path("web-state").resolve()
+
+    def authoring_key(log_filename: str) -> str:
+        # Stable but does not expose the log filename in URLs.
+        return hashlib.sha256(log_filename.encode()).hexdigest()[:24]
+
+    def authoring_dirs(log_filename: str) -> tuple[str, Path, Path]:
+        key = authoring_key(log_filename)
+        return (
+            key,
+            AUTHORING_ROOT / key,
+            AUTHORING_STATE_ROOT / key,
+        )
+
+    @bp.post("/austin/web/run")
+    def austin_web_run():
+        data = request.get_json(silent=True) or {}
+
+        if request.headers.get("X-Arachne-Authoring") != "1":
+            return jsonify({"error": "Authoring requests must come from voice UI."}), 403
+
+        if data.get("profile_id") != "austin":
+            return jsonify({"error": "Web authoring is only enabled for Austin."}), 403
+
+        yaml_text = data.get("yaml_document")
+        log_filename = (data.get("log_filename") or "").strip()
+
+        if not isinstance(yaml_text, str) or not yaml_text:
+            return jsonify({"error": "yaml_document is required"}), 400
+        if len(yaml_text.encode("utf-8")) > 2_000_000:
+            return jsonify({"error": "Authoring document is too large"}), 413
+
+        try:
+            get_log_path(log_filename)  # Retain your filename validation.
+            key, project, state_dir = authoring_dirs(log_filename)
+
+            try:
+                document = parse_document(yaml_text)
+            except Exception as exc:
+                message = getattr(exc, "message", str(exc))
+                return jsonify({
+                    "status": "invalid_input",
+                    "errors": [
+                        "Invalid MakeWeb YAML: " + message[:600],
+                        "Use top-level version, commands, and check; write index.html."
+                    ],
+                }), 400
+            
+            entry_page = document["check"]["page"]
+            entry_file = project / entry_page
+
+            report = asyncio.run(Workbench(
+                project,
+                state_dir,
+                policy=Policy(
+                    max_iterations=10,
+                    max_elapsed_seconds=900,
+                    max_cost_usd=2.0,
+                ),
+            ).run(yaml_text))
+
+            behavior_passed = (
+                not report.get("errors")
+                and all(
+                    item.get("status") == "passed"
+                    for item in report.get("interactions", [])
+                )
+            )
+
+            visual_review_missing = (
+                report.get("review_status") == "not_configured"
+            )
+
+            build_succeeded = behavior_passed and report["status"] in {
+                "passed",
+                "incomplete",  # specifically incomplete only because review is absent
+            }
+
+            # Do not return local filesystem paths to the browser/model.
+            public = {
+                "status": report["status"],
+                "iteration": report.get("iteration"),
+                "errors": report.get("errors", [])[:8],
+                "warnings": report.get("warnings", [])[:8],
+                "applied_commands": report.get("applied_commands", []),
+                "interactions": report.get("interactions", []),
+                "review_status": report.get("review_status"),
+                "visual_review": report.get("visual_review"),
+                "preview_url": (
+                    url_for(
+                        "voice_ui.austin_web_preview",
+                        project_key=key,
+                        filename=entry_page,
+                    )
+                    if entry_file.is_file()
+                    else None
+                ),
+                "outcome": (
+                    "built_and_checked"
+                    if build_succeeded else
+                    "needs_repair"
+                ),
+                "model_message": (
+                    "The webpage was built successfully. All requested browser checks passed. "
+                    "It is now visible to Austin in the preview panel. "
+                    "No visual-review provider is configured, so appearance was not "
+                    "independently assessed. Do not retry merely for that reason."
+                    if build_succeeded and visual_review_missing else
+                    "The webpage was built and independently reviewed successfully."
+                    if build_succeeded else
+                    "The build needs repair. Read errors and failed interactions before "
+                    "attempting another authoring call."
+                ),
+            }
+
+            return jsonify(public)
+
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
+
+    @bp.get("/austin/web/preview/<project_key>/<path:filename>")
+    def austin_web_preview(project_key, filename):
+        # Only permit correctly shaped keys and an existing project directory.
+        if len(project_key) != 24 or any(c not in "0123456789abcdef" for c in project_key):
+            return "Not found", 404
+
+        project = AUTHORING_ROOT / project_key
+        if not project.is_dir():
+            return "Not found", 404
+
+        return send_from_directory(project, filename)
         
     return bp

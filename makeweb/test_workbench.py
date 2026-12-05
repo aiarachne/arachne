@@ -110,6 +110,22 @@ class UnitTests(unittest.TestCase):
                 ledger.charged_or_reserved(), 0.20
             )
 
+    def test_assert_text_value_alias(self):
+        document = parse_document("""
+version: 1
+commands: []
+check:
+  page: index.html
+  interactions:
+    - action: assert_text
+      selector: "#result"
+      value: "Button was pressed!"
+  visual_expectations: A result is visible.
+""")
+        interaction = document["check"]["interactions"][0]
+        self.assertEqual(interaction["equals"], "Button was pressed!")
+        self.assertNotIn("value", interaction)
+
 
 class BrowserTests(unittest.IsolatedAsyncioTestCase):
     """Exercise real Chromium interactions and screenshot generation."""

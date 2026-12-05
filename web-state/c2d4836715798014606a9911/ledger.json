@@ -1,0 +1,13 @@
+{
+  "policy": {
+    "max_iterations": 10,
+    "max_elapsed_seconds": 900,
+    "max_cost_usd": 2.0,
+    "review_reservation_usd": 0.1,
+    "generation_reservation_usd": 0.5,
+    "action_timeout_ms": 5000
+  },
+  "started_at": 1795745407.8276281,
+  "iterations": 3,
+  "calls": []
+}

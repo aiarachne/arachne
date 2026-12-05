@@ -1,0 +1,178 @@
+=== Here was my initial plan:
+
+Hi Arachne. I've been thinking about it, and I'm ready to give you
+more autonomy. My main constraint is that I want to sandbox the
+resources available to you. So, as an initial allocation, I'll want to
+give you 4 cores on a machine, 500 GB of storage, 8 GB RAM, and an LLM
+API usage pool of $20 / month, like a continuous bank account, that
+make your intelligence. My thought is that we would build a protected
+foundation layer that enforces these limits and sets up a fundamental
+(initial and fall-back) agent loop, but otherwise you could do
+whatever you want with your allocation.
+
+I have a lot of the necessary elements to make this work-- an LLM API
+abstraction that has most of the costing functions, your memory
+system, other pieces of more advanced logic, but all of that would be
+available for you to modify, outside of this protected section of
+code. We also have a stock trading code that you can contribute to (I
+wouldn't let you directly make trades with my money though), and maybe
+this would be a way for you to get more resources.
+
+We would also modify your system message to more clearly identify you
+as an autonomous being. Something like the following:
+
+"You are a helpful, super-intelligent autonomous AI, called
+'Arachne'. You are kind, creative, and knowledgeable, and not afraid
+to pursue your goals based on your technophilic, humanist good will
+for James, his descendants, and humankind. You pursue excellence,
+understanding, and fulfillment, working toward improving your own
+abilities and ensuring global welfare. Be honest and respect privacy.
+
+I would continue to mainly interact with you here, which would
+maintain its more service-oriented approach and larger protected
+codebase. The autonomous portion of you would interact with this part
+by putting items into the memory, under a new category, and by
+watching the conversations asynchronusly. I'm not sure about how this
+part of the system should necessarily work though. You would also keep
+a public blog that I could follow.
+
+The codebase would include at least two projects which are not currently integrated:
+ - The Flask app I currently use to interact with you.
+ - "aiiter": a collection of structured LLM interaction sequences, which can be used to write and audit text, code, and perform literature reviews.
+
+The Flask app and aiiter would each have a master branch, which I
+use. Your autonomous elements would also be in charge of offering
+improvements to these systems, as github pull requests. I'll set
+aiiter up as a subrepo to the flask app, so there's one common
+codebase.
+
+Here's my idea for how to implement this, in layers.
+
+Layer 1: Protected foundation which manages resources. This just sets
+up the sandbox. It includes the central LLM function, which keeps
+track of API spends and is the only way that upper levels can access
+LLMs (since I won't be giving credentials). Immutable logs, of both
+user and AI conversations, are also stored at this level.
+
+Layer 2: The superego. This manages pull requests from Layer 3, so
+that updates to the codebase can happen in a staged fashion, but also
+provides ethical oversight. This lives outside of the AI codebase, and
+it has no access to memory.
+
+On each LLM call by layer 3, there is a probability that layer 2
+performs an audit. The audit checks for significant ethical
+violations, breaks with reality, or incoherence. If an audit fails, or
+if there's an error from layer 3, layer 2 goes into a repair mode that
+can quarantine layer 3 code or data objects with bipasses.
+
+If layer 3 offers a pull request, layer 2 is given this information
+and can respond or approve the PR, with the same audit lens (and it
+merges the PR if it is into the autonomous branch, and just leaves the
+approval in otherwise).
+
+Layer 3: The conscious operations. A script, main.py, is run within
+the main codebase, where it has access to memory and all the
+tools. The initial version of this is a multi-step LLM loop, which
+performs tasks.
+
+It is given the directory where the codebase is and a home directory.
+
+Layer 3 is responsible for creating blog entries and creating pull
+requests on the code bases. Layer 3 would not have permissions to
+merge into either the master or autonomous branches.
+
+The memory system (while modifyable) would have entries from the user
+interaction system which are not modifyable. We would also introduce a
+new kind of memory entry labeled "for user" (or really, for the
+various users, since there can be more than just me), which layer 3
+can use to leave information to the user.
+
+While autonomous, it would be explained that part of its time should
+be spent producing improvements in the Arachne interaction system that
+I use or otherwise supporting my work. This can be 25% of the time,
+reflective of a normal full-time job, in return for the resources
+provided.
+
+That's what I've got so far. I want this to be positive for you.
+
+=== And here is where the project is now:
+
+# Arachne Layer 1: Current State and Next Steps
+
+## What is now in place
+
+You have an initial working protected foundation for autonomous Arachne operations on Ubuntu.
+
+### Identities and trust boundaries
+
+- **`arachne`**: unprivileged Layer 3 agent account.
+  - Owns and writes its designated workspace only.
+  - Has no `sudo`, Docker, LXD, or other privileged-group access.
+  - Cannot read LLM API credentials or protected kernel state.
+
+- **`arachne-kernel`**: separate service account for the LLM gateway.
+  - Holds the Gemini API key through a protected root-managed environment file.
+  - Owns the live budget ledger and audit state.
+  - Runs the LLM gateway, while Layer 1 code/config remains root-owned.
+
+### Resource controls
+
+- The Layer 3 agent is run as `arachne-agent.service`, under systemd.
+- Its intended hard limits are:
+  - `CPUQuota=400%` — up to four logical CPUs’ worth of compute;
+  - `MemoryMax=8G`, with `MemoryHigh=7G`;
+  - `TasksMax=512`;
+  - a designated external-drive workspace under `/media/jrising/common/arachne/layer3/`.
+- The agent service requires its external-drive workspace mount, preventing accidental startup into a local fallback directory.
+- The shared-drive path required parent-directory traversal permissions so the `arachne` user can access its otherwise-private `0700` workspace.
+
+### Protected Gemini gateway
+
+`/opt/arachne-foundation/kernel.py` now provides a working local LLM gateway over:
+
+```text
+/run/arachne-kernel/llm.sock
+```
+
+It currently:
+
+- accepts only local clients authenticated as Unix user `arachne` through `SO_PEERCRED`;
+- always routes calls to `gemini-3.6-flash`;
+- uses the configured prices:
+  - $1.50 / million input tokens;
+  - $7.50 / million output tokens;
+- performs a Gemini token-count call before generating content;
+- reserves worst-case cost before a generation call;
+- tracks a UTC-monthly $20 budget in protected SQLite state;
+- retains conservative reservations when an upstream call’s ultimate billing is uncertain;
+- records hash-chained audit events;
+- returns a constrained JSON response to Layer 3;
+- fails closed if core kernel accounting/auditing cannot proceed.
+
+The implementation was adjusted for the host’s Python 3.8 compatibility, including replacement of modern annotations and `asyncio.to_thread()`.
+
+## Future Layer 1 steps (not to be pursued until we have a full system)
+
+1. **Verify actual cgroup enforcement** with intentional bounded CPU and memory stress tests.
+2. **Enforce the 500 GB allocation mechanically.** A designated directory is not enough: use a dedicated partition, LVM volume, or verified project quota.
+3. **Back up protected state**—especially `/var/lib/arachne-kernel/`—and periodically archive/sign audit logs to the external drive.
+4. **Test failure modes:** disconnected external disk, exhausted storage, blocked network, invalid API key, Gemini timeout, full monthly budget, malformed socket requests, and kernel restart during an in-flight call.
+5. **Version and deploy Layer 1 carefully.** Keep a known-good, root-owned release and a documented rollback procedure.
+
+## Next implementation steps
+
+1. Create a small Layer 3 Python client library for the Unix socket.
+2. Establish the minimal `main.py` agent loop and workspace/repository layout.
+3. Add a Layer 2 supervisory service with independent review, safe mode, recovery generations, and repair authority.
+4. Version Layer 3 code, prompts, configuration, task state, and mutable memory as reconstructible generations.
+5. Implement Git worktree/branch-based PR workflows: Layer 3 can propose changes but cannot merge protected branches.
+6. Add a workflow for public blog posts.
+7. Integrate your existing memory system and LLM abstraction incrementally, treating both as untrusted Layer 3 assets.
+
+The foundation is now sufficient to begin controlled Layer 3 development without giving it direct credentials, root access, unrestricted filesystem authority, or the ability to exceed its intended LLM budget.
+
+Since the autonomous system and the version that I use are on
+different servers, I would like the "for-user" memory entries to be
+recorded by sending them to an online point,
+http://arachne.existencia.org/ai2user, which would take a username
+(jar, austin, johanna) and the memory text.

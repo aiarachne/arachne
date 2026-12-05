@@ -198,9 +198,9 @@ if __name__ == '__main__':
 
             myuser_id = user_id
             log4memory = chatlog.load_log(None, os.path.join("logs", done))
-            if log4memory[0]['role'] == 'memory':
+            if log4memory and log4memory[0]['role'] == 'memory':
                 myuser_id = log4memory[0]['content'].strip()
-                while log4memory[0]['role'] == 'memory':
+                while log4memory and log4memory[0]['role'] == 'memory':
                     log4memory.pop(0)
             print('"' + myuser_id + '"')
             

@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+<head>
+  <title>Simple Debug Page</title>
+</head>
+<body style="font-family: Arial, sans-serif; text-align: center; padding: 50px;">
+  <h1 style="color: #333;">Welcome to the Debug Page</h1>
+  <button id="debug-button" style="padding: 10px 20px; font-size: 16px;">Click Me</button>
+  <div id="output" style="margin-top: 20px; font-size: 14px; color: #555;"></div>
+  <script>
+    document.getElementById('debug-button').addEventListener('click', function() {
+      document.getElementById('output').innerText = 'Button clicked! Debugging in progress.';
+    });
+  </script>
+</body>
+</html>

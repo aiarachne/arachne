@@ -51,14 +51,16 @@ from jsonschema import Draft202012Validator
 from PIL import Image
 from playwright.async_api import async_playwright
 
-from providers import (
-    GeneratedImage,
-    GenerationRequest,
-    NotConfigured,
-    Providers,
-    ReviewRequest,
-    VisualReview,
-)
+try:
+    from .providers import (
+        GeneratedImage, GenerationRequest, NotConfigured, Providers,
+        ReviewRequest, VisualReview,
+    )
+except ImportError:  # Supports `python workbench.py` from makeweb/.
+    from providers import (
+        GeneratedImage, GenerationRequest, NotConfigured, Providers,
+        ReviewRequest, VisualReview,
+    )
 
 
 # ---------- Authoring document schema ----------
@@ -139,6 +141,14 @@ INTERACTION_SCHEMA = {
                 "equals": STRING,
             },
             ["action", "selector", "equals"],
+        ),
+        object_schema(
+            {
+                "action": {"const": "assert_text"},
+                "selector": SELECTOR,
+                "value": STRING,
+            },
+            ["action", "selector", "value"],
         ),
         object_schema(
             {
@@ -243,6 +253,14 @@ def parse_document(text: str) -> dict[str, Any]:
 
     document = yaml.load(text, Loader=StrictLoader)
     Draft202012Validator(DOCUMENT_SCHEMA).validate(document)
+
+    for interaction in document["check"].get("interactions", []):
+        if (
+            interaction.get("action") == "assert_text"
+            and "value" in interaction
+        ):
+            interaction["equals"] = interaction.pop("value")
+
     return document
 
 
