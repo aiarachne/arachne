@@ -56,7 +56,6 @@ opentelemetry-sdk==1.44.0
 opentelemetry-semantic-conventions==0.65b0
 outcome==1.3.0.post0
 packaging==25.0
-pillow==13.0.0
 playwright==1.65.2
 pluggy==1.6.0
 preshed==3.0.13
@@ -122,3 +121,4 @@ scipy>=1.13.0
 protobuf>=5.26.1,<6.0.0dev
 google-ai-generativelanguage>=0.6.15
 grpcio-status>=1.71.0
+pillow>=12.3.0

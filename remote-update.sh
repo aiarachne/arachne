@@ -45,6 +45,7 @@ REQUIREMENT_OVERRIDES=(
     "protobuf>=5.26.1,<6.0.0dev"
     "google-ai-generativelanguage>=0.6.15"
     "grpcio-status>=1.71.0"
+    "pillow>=12.3.0"
 )
 
 
