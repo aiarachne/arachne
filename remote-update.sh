@@ -46,6 +46,7 @@ REQUIREMENT_OVERRIDES=(
     "google-ai-generativelanguage>=0.6.15"
     "grpcio-status>=1.71.0"
     "pillow>=12.3.0"
+    "rpds-py>=0.22.0"
 )
 
 

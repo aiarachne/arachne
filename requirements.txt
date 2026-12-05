@@ -78,7 +78,6 @@ regex==2026.7.19
 requests==2.34.2
 requests-oauthlib==2.0.0
 rich==15.0.0
-rpds-py==2026.9.1
 selenium==4.53.0
 setuptools==84.0.0
 shellingham==1.5.4
@@ -122,3 +121,4 @@ protobuf>=5.26.1,<6.0.0dev
 google-ai-generativelanguage>=0.6.15
 grpcio-status>=1.71.0
 pillow>=12.3.0
+rpds-py>=0.22.0
