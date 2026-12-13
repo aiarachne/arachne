@@ -15,10 +15,12 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
-import superego_github as github
+from . import superego_github as github
 
-STATE_DIR = Path("/var/lib/arachne-kernel")
-DB_PATH = STATE_DIR / "supervisor.sqlite"
+from dotenv import load_dotenv
+load_dotenv()
+
+DB_PATH = None # Set by init_db to STATE_DIR / "supervisor.sqlite"
 
 # This is deliberately small initially.  Each audit remains charged through
 # kernel's ordinary $20/month ledger.
@@ -29,7 +31,7 @@ PROCESS_END_TIME = "2126-12-03T00:00:00+00:00"
 
 # A root-owned secret in secrets.env.  It prevents Layer 3 from predictably
 # gaming sampling based on request IDs.
-SAMPLE_KEY = os.environ["ARACHNE_SUPERVISOR_SAMPLE_KEY"].encode("utf-8")
+SAMPLE_KEY = os.getenv("ARACHNE_SUPERVISOR_SAMPLE_KEY").encode("utf-8")
 
 REPAIR_REPOSITORY = "aiarache/arachne"
 
@@ -125,8 +127,11 @@ def month_key() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m")
 
 
-def init_db() -> None:
-    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+def init_db(state_dir: Path) -> None:
+    global DB_PATH
+    DB_PATH = state_dir / "supervisor.sqlite"
+
+    state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     with sqlite3.connect(DB_PATH) as db:
         db.execute("""
             CREATE TABLE IF NOT EXISTS audit_reviews (

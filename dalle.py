@@ -11,7 +11,7 @@ client = OpenAI()
 
 response = client.images.generate(
   model="gpt-image-2",
-    prompt=""".""",
+    prompt="""At a birthday party there's a cake but the frosting is made of blood and guts and piece of heart. A pile of presents looks like its been rotting and covered by dust and mold and cobwebs for a hundred years. The people at the party are video game characters, but their faces and bodies and weapons are all warmped to be creepy and strange. As a scene made of legos.""",
   size="1024x1024",
   quality="medium",
   n=1,

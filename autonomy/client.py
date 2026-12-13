@@ -6,11 +6,14 @@ It communicates only with the Layer 1 Unix-domain socket.
 Compatible with Python 3.8+.
 """
 
-import json
+import os, json
 import socket
 import uuid
 from typing import Any, Dict, List, Optional
+from dotenv import load_dotenv
+from .service import kernel
 
+load_dotenv()
 
 DEFAULT_SOCKET_PATH = "/run/arachne-kernel/llm.sock"
 DEFAULT_TIMEOUT_SECONDS = 150
@@ -70,24 +73,28 @@ def _kernel_request(
     if not isinstance(request_id, str) or not request_id:
         raise ValueError("payload must include a nonempty request_id.")
 
-    encoded = (
-        json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
-    ).encode("utf-8")
-
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(timeout_seconds)
-            sock.connect(socket_path)
-            sock.sendall(encoded)
-            response = _read_json_line(sock)
-    except socket.timeout as exc:
-        raise KernelError(
-            "Timed out waiting for the protected kernel."
-        ) from exc
-    except OSError as exc:
-        raise KernelError(
-            "Could not communicate with the protected kernel: {0}".format(exc)
-        ) from exc
+    if os.getenv('GOOGLE_API_KEY'):
+        ## This is a local test. Use the internal kernel
+        response = kernel.local_kernel_call_sync(payload)
+    else:
+        encoded = (
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+        ).encode("utf-8")
+        
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(timeout_seconds)
+                sock.connect(socket_path)
+                sock.sendall(encoded)
+                response = _read_json_line(sock)
+        except socket.timeout as exc:
+            raise KernelError(
+                "Timed out waiting for the protected kernel."
+            ) from exc
+        except OSError as exc:
+            raise KernelError(
+                "Could not communicate with the protected kernel: {0}".format(exc)
+            ) from exc
 
     response_request_id = response.get("request_id")
     if response_request_id != request_id:
@@ -134,7 +141,7 @@ def llm_call(
             raise ValueError("Invalid message role.")
         if not isinstance(message.get("content"), str):
             raise ValueError("Each message content must be a string.")
-
+        
     request_id = str(uuid.uuid4())
     response = _kernel_request(
         {

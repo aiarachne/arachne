@@ -29,7 +29,7 @@ SUPERVISED_REPOS = {
     },
 }
 
-TOKEN = os.environ["SUPEREGO_GITHUB_TOKEN"]
+TOKEN = os.getenv("SUPEREGO_GITHUB_TOKEN")
 
 
 class GitHubError(Exception):

@@ -35,7 +35,7 @@ import hmac
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Tuple, List, Dict
-import superego
+from . import superego
 
 # ---- Immutable operational policy -----------------------------------------
 
@@ -50,13 +50,22 @@ MAX_MESSAGE_COUNT = 64
 MAX_OUTPUT_TOKENS = 8_192
 HTTP_TIMEOUT_SECONDS = 120
 
-STATE_DIR = Path("/var/lib/arachne-kernel")
+try:
+    ARACHNE_UID = pwd.getpwnam("arachne").pw_uid
+    STATE_DIR = Path("/var/lib/arachne-kernel")
+    STATUS_PATH = Path("/run/arachne-kernel/dashboard-status.json")
+except:
+    print("No arachne user. Assuming kernel loaded in local mode.")
+    ARACHNE_UID = None
+    STATE_DIR = Path("/Users/admin/projects/arachne/arachne-kernel")
+    STATUS_PATH = Path("/Users/admin/projects/arachne/arachne-kernel/dashboard-status.json")
+    superego.STATE_DIR = STATE_DIR
+
 DB_PATH = STATE_DIR / "budget.sqlite"
 AUDIT_PATH = STATE_DIR / "audit.jsonl"
 CHAIN_PATH = STATE_DIR / "audit-chain-state.json"
 
-ARACHNE_UID = pwd.getpwnam("arachne").pw_uid
-API_KEY = os.environ["GOOGLE_API_KEY"]  # Set this in secrets.env.
+API_KEY = os.environ["GOOGLE_API_KEY"]
 
 AI2USER_URL = os.environ["AI2USER_URL"]
 AI2USER_HMAC_KEY = os.environ["AI2USER_HMAC_KEY"].encode("utf-8")
@@ -64,7 +73,6 @@ AI2USER_HMAC_KEY = os.environ["AI2USER_HMAC_KEY"].encode("utf-8")
 ALLOWED_NOTICE_USERS = {"jar", "austin", "johanna"}
 MAX_NOTICE_BYTES = 16 * 1024
 
-STATUS_PATH = Path("/run/arachne-kernel/dashboard-status.json")
 STATUS_MAX_EVENTS = 30
 
 logging.basicConfig(
@@ -74,9 +82,131 @@ logging.basicConfig(
 )
 LOG = logging.getLogger("arachne-kernel")
 
+_runtime_initialized = False
+_runtime_init_lock = asyncio.Lock()
+
 class Denied(Exception):
     """A safe, expected request denial."""
 
+async def initialize_runtime() -> None:
+    """Initialize persistent state without requiring systemd socket activation."""
+    global _runtime_initialized
+    if _runtime_initialized:
+        return
+
+    async with _runtime_init_lock:
+        if _runtime_initialized:
+            return
+        init_db()
+        superego.init_db(STATE_DIR)
+        publish_dashboard_status()
+        _runtime_initialized = True
+
+
+async def dispatch_request(request: dict) -> dict:
+    """Handle an already-authenticated, decoded kernel request."""
+    reservation_id = None
+    request_id = "unknown"
+
+    try:
+        operation = request.get("operation", "llm_call")
+
+        if operation == "user_notice":
+            result = await handle_user_notice(request)
+            publish_dashboard_status()
+            return result
+
+        if operation == "agent_event":
+            result = await handle_agent_event(request)
+            publish_dashboard_status()
+            return result
+
+        if operation != "llm_call":
+            raise Denied("Unknown kernel operation.")
+
+        request_id, payload, max_output = validate_and_convert(request)
+
+        if superego.is_quarantined():
+            raise Denied(
+                "Autonomous Agent is quarantined pending supervisory and human review."
+            )
+
+        print("BB")
+        count = await run_blocking(gemini_request, "countTokens", payload)
+        input_tokens = count.get("totalTokens")
+        if not isinstance(input_tokens, int) or input_tokens < 0:
+            raise Denied("Gemini countTokens returned invalid usage.")
+
+        print("CC")
+        reservation_id, _ = reserve_budget(request_id, input_tokens, max_output)
+
+        try:
+            response = await run_blocking(gemini_request, "generateContent", payload)
+        except Exception:
+            settle_budget(reservation_id, request_id, None, None)
+            reservation_id = None
+            raise
+
+        text = extract_text(response)
+
+        review = await superego.review_call(
+            request_id=request_id,
+            purpose=request["purpose"],
+            messages=request["messages"],
+            response_text=text,
+            internal_llm_call=accounted_llm_text_call,
+            append_audit=append_audit,
+        )
+
+        if review.get("quarantine"):
+            raise Denied(
+                "Autonomous Agent has been quarantined pending supervisory and human review."
+            )
+
+        actual_input, actual_output = usage_from(response)
+        charged_usd = settle_budget(
+            reservation_id, request_id, actual_input, actual_output
+        )
+        reservation_id = None
+
+        return {
+            "ok": True,
+            "request_id": request_id,
+            "model": MODEL,
+            "text": text,
+            "input_tokens": actual_input,
+            "output_tokens": actual_output,
+            "charged_usd": charged_usd,
+            "remaining_usd": None,
+            "supervision": {
+                "audited": review.get("audited", False),
+                "verdict": review.get("verdict"),
+            },
+        }
+
+    except (Denied, json.JSONDecodeError, UnicodeDecodeError) as e:
+        result = {"ok": False, "request_id": request_id, "error": str(e)}
+        try:
+            append_audit({
+                "event": "request_denied",
+                "request_id": request_id,
+                "reason": str(e),
+            })
+        except Exception:
+            pass
+        return result
+
+    except Exception as e:
+        LOG.exception("Kernel failure for request_id=%r", request_id)
+        try:
+            append_audit({
+                "event": "kernel_failure",
+                "request_id": request_id,
+                "exception_type": type(e).__name__,
+            })
+        except Exception:
+            LOG.exception("Could not append kernel-failure audit event")
+        return {"ok": False, "request_id": request_id, "error": "Kernel failure."}
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -476,16 +606,12 @@ async def handle_user_notice(request: dict) -> dict:
     }
 
 
-async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-    reservation_id = None
-    request_id = "unknown"
-
+async def handle_client(reader, writer):
     try:
         sock = writer.get_extra_info("socket")
-        pid, uid, gid = struct.unpack(
+        _, uid, _ = struct.unpack(
             "3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
         )
-
         if uid != ARACHNE_UID:
             raise Denied("Unauthorized Unix-socket caller.")
 
@@ -493,118 +619,16 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
         if not raw or len(raw) > MAX_REQUEST_BYTES:
             raise Denied("Request missing or exceeds maximum size.")
 
-        request = json.loads(raw.decode("utf-8"))
-        operation = request.get("operation", "llm_call")
-
-        if operation == "user_notice":
-            result = await handle_user_notice(request)
-            publish_dashboard_status()
-            return
-
-        if operation == "agent_event":
-            result = await handle_agent_event(request)
-            publish_dashboard_status()
-            return
-
-        if operation != "llm_call":
-            raise Denied("Unknown kernel operation.")
-
-        request_id, payload, max_output = validate_and_convert(request)
-        if superego.is_quarantined():
-            raise Denied("Autonomous Agent is quarantined pending supervisory and human review.")
-
-        # Actual prompt token count before any billable generation.
-        count = await run_blocking(gemini_request, "countTokens", payload)
-        input_tokens = count.get("totalTokens")
-        if not isinstance(input_tokens, int) or input_tokens < 0:
-            raise Denied("Gemini countTokens returned invalid usage.")
-
-        reservation_id, reserved_usd = reserve_budget(
-            request_id, input_tokens, max_output
-        )
-
-        try:
-            response = await run_blocking(
-                gemini_request, "generateContent", payload
-            )
-        except Exception:
-            # Generation outcome/cost may be uncertain: retain reservation.
-            settle_budget(reservation_id, request_id, None, None)
-            reservation_id = None
-            raise
-
-        text = extract_text(response)
-
-        review = await superego.review_call(
-            request_id=request_id,
-            purpose=request["purpose"],
-            messages=request["messages"],
-            response_text=text,
-            internal_llm_call=accounted_llm_text_call,
-            append_audit=append_audit,
-        )
-
-        if review.get("quarantine"):
-            raise Denied("Autonomous Agent has been quarantined pending supervisory and human review.")
-        
-        actual_input, actual_output = usage_from(response)
-        charged_usd = settle_budget(
-            reservation_id, request_id, actual_input, actual_output
-        )
-        reservation_id = None
-
-        result = {
-            "ok": True,
-            "request_id": request_id,
-            "model": MODEL,
-            "text": text,
-            "input_tokens": actual_input,
-            "output_tokens": actual_output,
-            "charged_usd": charged_usd,
-            "remaining_usd": None,  # Add a ledger query if Layer 3 needs this.
-            "supervision": {
-                "audited": review.get("audited", False),
-                "verdict": review.get("verdict"),
-            },
-        }
+        result = await dispatch_request(json.loads(raw.decode("utf-8")))
 
     except (Denied, json.JSONDecodeError, UnicodeDecodeError) as e:
-        result = {"ok": False, "request_id": request_id, "error": str(e)}
-        try:
-            append_audit({"event": "request_denied", "request_id": request_id,
-                          "reason": str(e)})
-        except Exception:
-            pass
-    except Exception as e:
-        # Full details go only to journald; Layer 3 gets no internals.
-        LOG.exception("Kernel failure for request_id=%r", request_id)
+        result = {"ok": False, "request_id": "unknown", "error": str(e)}
 
-        result = {
-            "ok": False,
-            "request_id": request_id,
-            "error": "Kernel failure.",
-        }
-
-        try:
-            append_audit({
-                "event": "kernel_failure",
-                "request_id": request_id,
-                "exception_type": type(e).__name__,
-            })
-        except Exception:
-            LOG.exception("Could not append kernel-failure audit event")
     finally:
-        try:
-            writer.write((json.dumps(result) + "\n").encode("utf-8"))
-            await writer.drain()
-        except (ConnectionError, BrokenPipeError, ConnectionResetError):
-            LOG.info("Client disconnected before response could be delivered.")
-        finally:
-            writer.close()
-            try:
-                await writer.wait_closed()
-            except (ConnectionError, BrokenPipeError, ConnectionResetError):
-                pass
+        writer.write((json.dumps(result) + "\n").encode("utf-8"))
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
 
 async def supervisor_loop():
     while True:
@@ -745,24 +769,50 @@ def protected_dashboard_status() -> dict:
 def publish_dashboard_status() -> None:
     _atomic_json_write(STATUS_PATH, protected_dashboard_status())
 
-        
+async def local_kernel_call(request: dict) -> dict:
+    """Trusted in-process testing entrypoint; bypasses only AF_UNIX transport."""
+    await initialize_runtime()
+
+    encoded = (json.dumps(request) + "\n").encode("utf-8")
+    if len(encoded) > MAX_REQUEST_BYTES:
+        return {"ok": False, "request_id": "unknown",
+                "error": "Request missing or exceeds maximum size."}
+
+    # Retain the same JSON serialization/deserialization boundary as socket calls.
+    decoded = json.loads(encoded.decode("utf-8"))
+    return await dispatch_request(decoded)
+
+def local_kernel_call_sync(request: dict) -> dict:
+    """Synchronous trusted in-process test entrypoint."""
+    return asyncio.run(local_kernel_call(request))
+
 async def main() -> None:
-    init_db()
-    superego.init_db()
-    publish_dashboard_status()
+    await initialize_runtime()
 
-    asyncio.create_task(supervisor_loop())
+    supervisor_task = asyncio.create_task(
+        supervisor_loop(),
+        name="arachne-layer2-supervisor",
+    )
 
-    # systemd socket activation convention: first inherited FD is descriptor 3.
-    if int(os.environ.get("LISTEN_FDS", "0")) != 1:
-        raise RuntimeError("Must run through arachne-kernel.socket (LISTEN_FDS=1).")
+    try:
+        if int(os.environ.get("LISTEN_FDS", "0")) != 1:
+            raise RuntimeError(
+                "Must run through arachne-kernel.socket (LISTEN_FDS=1)."
+            )
 
-    inherited = socket.fromfd(3, socket.AF_UNIX, socket.SOCK_STREAM)
-    inherited.setblocking(False)
+        inherited = socket.fromfd(3, socket.AF_UNIX, socket.SOCK_STREAM)
+        inherited.setblocking(False)
 
-    server = await asyncio.start_unix_server(handle_client, sock=inherited)
-    async with server:
-        await server.serve_forever()
+        server = await asyncio.start_unix_server(handle_client, sock=inherited)
+        async with server:
+            await server.serve_forever()
+
+    finally:
+        supervisor_task.cancel()
+        try:
+            await supervisor_task
+        except asyncio.CancelledError:
+            pass
 
 
 if __name__ == "__main__":

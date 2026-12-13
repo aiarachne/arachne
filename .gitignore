@@ -56,3 +56,5 @@ database/logs/
 database/logs/running.log
 database/logs/titles.pkl
 .cache
+
+arachne-kernel

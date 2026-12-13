@@ -15,10 +15,12 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from dotenv import load_dotenv
 
 from autonomy.client import KernelError, llm_call
 from autonomy import github, tasks
 
+load_dotenv()
 
 MAX_FILES = 500
 MAX_DOCUMENT_CHARS = 12_000
@@ -126,7 +128,7 @@ def git_summary(repo: Path) -> Dict[str, str]:
 
 def recent_history(completed_path: Path, task_id: str) -> List[Dict[str, Any]]:
     matching = [
-        record for record in read_jsonl(completed_path)
+        record for record in tasks.read_jsonl(completed_path)
         if record.get("task_id") == task_id
     ]
     return matching[-MAX_HISTORY_RECORDS:]
@@ -257,7 +259,7 @@ def parse_args() -> argparse.Namespace:
         "--home",
         default=os.environ.get(
             "ARACHNE_HOME",
-            "/media/jrising/common/arachne/layer3/home",
+            Path(__file__).resolve().with_name("..")
         ),
         help="Layer 3 mutable home directory.",
     )
