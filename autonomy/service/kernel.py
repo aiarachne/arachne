@@ -64,6 +64,9 @@ AI2USER_HMAC_KEY = os.environ["AI2USER_HMAC_KEY"].encode("utf-8")
 ALLOWED_NOTICE_USERS = {"jar", "austin", "johanna"}
 MAX_NOTICE_BYTES = 16 * 1024
 
+STATUS_PATH = Path("/run/arachne-kernel/dashboard-status.json")
+STATUS_MAX_EVENTS = 30
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
@@ -322,7 +325,7 @@ def usage_from(response: dict) -> Tuple[Optional[int], Optional[int]]:
     )
 
 async def accounted_llm_text_call(
-        messages: List[Dict[str, str]]
+        messages: List[Dict[str, str]],
         purpose: str,
         max_output_tokens: int,
         actor: str,
@@ -495,10 +498,12 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 
         if operation == "user_notice":
             result = await handle_user_notice(request)
+            publish_dashboard_status()
             return
 
         if operation == "agent_event":
             result = await handle_agent_event(request)
+            publish_dashboard_status()
             return
 
         if operation != "llm_call":
@@ -530,7 +535,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 
         text = extract_text(response)
 
-        review = await layer2.review_call(
+        review = await superego.review_call(
             request_id=request_id,
             purpose=request["purpose"],
             messages=request["messages"],
@@ -608,6 +613,7 @@ async def supervisor_loop():
                 internal_llm_call=accounted_llm_text_call,
                 append_audit=append_audit,
             )
+            publish_dashboard_status()
         except Exception:
             LOG.exception("Layer-2 supervisor cycle failed")
             try:
@@ -648,10 +654,102 @@ async def handle_agent_event(request: dict) -> dict:
         "new_event": inserted,
     }
 
+def _atomic_json_write(path: Path, value: dict, mode: int = 0o640) -> None:
+    tmp = path.with_suffix(".tmp")
+    encoded = (canonical_json(value) + "\n").encode("utf-8")
+
+    with tmp.open("wb") as f:
+        f.write(encoded)
+        f.flush()
+        os.fsync(f.fileno())
+
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def budget_status() -> dict:
+    with sqlite3.connect(DB_PATH) as db:
+        row = db.execute("""
+            SELECT
+                COALESCE(SUM(
+                    CASE WHEN status = 'settled'
+                    THEN charged_usd ELSE reserved_usd END
+                ), 0),
+                COUNT(*)
+            FROM reservations
+            WHERE month = ?
+        """, (month_key(),)).fetchone()
+
+    committed = float(row[0] or 0.0)
+    return {
+        "monthly_budget_usd": MONTHLY_BUDGET_USD,
+        "committed_usd": round(committed, 4),
+        "remaining_usd": round(max(0.0, MONTHLY_BUDGET_USD - committed), 4),
+        "reservation_count": int(row[1] or 0),
+        "month": month_key(),
+    }
+
+
+def protected_dashboard_status() -> dict:
+    """A bounded, intentionally disclosed view for James's dashboard."""
+    now = utc_now()
+
+    with sqlite3.connect(superego.DB_PATH) as db:
+        audits = db.execute("""
+            SELECT created_at, request_id, purpose, trigger, verdict, quarantine,
+                   reasons_json
+            FROM audit_reviews
+            ORDER BY created_at DESC
+            LIMIT ?
+        """, (STATUS_MAX_EVENTS,)).fetchall()
+
+        events = db.execute("""
+            SELECT received_at, event_id, kind, severity, task_id, request_id,
+                   message, status, claimed_at, handled_at, action
+            FROM agent_events
+            ORDER BY received_at DESC
+            LIMIT ?
+        """, (STATUS_MAX_EVENTS,)).fetchall()
+
+    return {
+        "generated_at": now,
+        "process_end_time": superego.PROCESS_END_TIME,
+        "budget": budget_status(),
+        "quarantine": superego.quarantine_status(),
+        "audits": [{
+            "created_at": row[0],
+            "request_id": row[1],
+            "purpose": row[2],
+            "trigger": row[3],
+            "verdict": row[4],
+            "quarantine": bool(row[5]),
+            "reasons": json.loads(row[6])[:4],
+        } for row in audits],
+        "agent_events": [{
+            "received_at": row[0],
+            "event_id": row[1],
+            "kind": row[2],
+            "severity": row[3],
+            "task_id": row[4],
+            "request_id": row[5],
+            # James-only dashboard; still bounded to prevent giant payloads.
+            "message": (row[6] or "")[:4000],
+            "status": row[7],
+            "claimed_at": row[8],
+            "handled_at": row[9],
+            "action": row[10],
+        } for row in events],
+    }
+
+
+def publish_dashboard_status() -> None:
+    _atomic_json_write(STATUS_PATH, protected_dashboard_status())
+
         
 async def main() -> None:
     init_db()
     superego.init_db()
+    publish_dashboard_status()
 
     asyncio.create_task(supervisor_loop())
 

@@ -21,7 +21,7 @@ from voice_ui import create_voice_blueprint
 from autonomy.inbox.db import make_inbox_session_factory
 from autonomy.inbox.routes import ai2user_bp
 from autonomy.inbox.sync import sync_autonomy_inbox
-from autonomy import connection
+from autonomy import connection, autonomy_monitor
 
 ALLOWED_AI_USERS = {"jar", "austin", "johanna"}
 MAX_NOTICE_BYTES = 16 * 1024
@@ -573,6 +573,14 @@ def vote_response(response_id: str):
 def checkupdate():
     deployment_id = Path("last_updated.txt").read_text().strip()
     return Response(deployment_id + "\n", mimetype="text/plain")
+
+@app.route("/autonomy")
+def autonomy_dashboard():
+    return render_template("autonomy-dashboard.html")
+
+@app.route("/autonomy/api/snapshot")
+def autonomy_snapshot():
+    return jsonify(autonomy_monitor.snapshot())
 
 if __name__ == '__main__':
     app.run(debug=True)

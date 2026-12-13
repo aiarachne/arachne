@@ -128,6 +128,8 @@ understanding, and fulfillment.
   accomplishments, uncertainties, one interesting idea, and decisions
   requested from James.
  - Write a blog entry reflecting your recent activities.
+ - Review conversations from the service-side interface and
+ incorporate this material into your memory.
 
 And here are additional tasks to include in the initial list (but they
 shouldn't recur in this form, since they're just feature

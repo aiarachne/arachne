@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="refresh" content="1800">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Arachne — Operations</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 text-slate-900">
+  <main class="max-w-7xl mx-auto p-5 space-y-5">
+    <header class="flex items-center justify-between">
+      <div>
+        <h1 class="text-3xl font-semibold">Arachne Operations</h1>
+        <p id="updated" class="text-sm text-slate-500">Loading status…</p>
+      </div>
+      <div class="space-x-2">
+        <a href="/?preamble=autonomycheckin"
+           class="rounded bg-indigo-600 text-white px-4 py-2">
+          Check in with Arachne
+        </a>
+        <button onclick="loadSnapshot()"
+                class="rounded bg-white border px-4 py-2">
+          Refresh
+        </button>
+      </div>
+    </header>
+
+    <section id="alert" class="hidden rounded border p-4"></section>
+
+    <section class="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <article class="bg-white rounded shadow p-4">
+        <h2 class="text-sm text-slate-500">LLM budget remaining</h2>
+        <div id="budget" class="text-2xl font-semibold">—</div>
+      </article>
+      <article class="bg-white rounded shadow p-4">
+        <h2 class="text-sm text-slate-500">Task queue</h2>
+        <div id="task-counts" class="text-2xl font-semibold">—</div>
+      </article>
+      <article class="bg-white rounded shadow p-4">
+        <h2 class="text-sm text-slate-500">Quarantine</h2>
+        <div id="quarantine" class="text-2xl font-semibold">—</div>
+      </article>
+      <article class="bg-white rounded shadow p-4">
+        <h2 class="text-sm text-slate-500">Process end</h2>
+        <div id="end-time" class="text-sm font-medium">—</div>
+      </article>
+    </section>
+
+    <section class="bg-white rounded shadow p-4">
+      <h2 class="text-xl font-semibold mb-3">Add task</h2>
+      <form id="task-form" class="grid md:grid-cols-[1fr_100px_auto] gap-2">
+        <input id="task-title" required class="border rounded p-2"
+               placeholder="Task title">
+        <input id="task-priority" type="number" min="0" max="10" value="7"
+               class="border rounded p-2">
+        <button class="rounded bg-indigo-600 text-white px-4">Queue task</button>
+        <textarea id="task-description" class="border rounded p-2 md:col-span-3"
+                  placeholder="Context, desired outcome, constraints"></textarea>
+      </form>
+      <p id="task-result" class="text-sm mt-2"></p>
+    </section>
+
+    <section class="grid lg:grid-cols-2 gap-5">
+      <article class="bg-white rounded shadow p-4">
+        <h2 class="text-xl font-semibold mb-3">Tasks</h2>
+        <div id="tasks"></div>
+      </article>
+      <article class="bg-white rounded shadow p-4">
+        <h2 class="text-xl font-semibold mb-3">Errors and supervisor events</h2>
+        <div id="events"></div>
+      </article>
+    </section>
+
+    <section class="bg-white rounded shadow p-4">
+      <h2 class="text-xl font-semibold mb-3">Recent Layer-2 audits</h2>
+      <div id="audits"></div>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='autonomy-dashboard.js') }}"></script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cp /media/jrising/common/arachne/layer3/home/arachne/autonomy/kernel.py /opt/arachne-foundation/kernel.py
+cp /media/jrising/common/arachne/layer3/home/arachne/autonomy/service/*.py /opt/arachne-foundation/
 
 systemctl stop arachne-kernel.service
 systemctl stop arachne-kernel.socket
