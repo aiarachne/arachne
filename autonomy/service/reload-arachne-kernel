@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SRC=/media/jrising/common/arachne/layer3/home/arachne/autonomy/service
+DST=/opt/arachne-foundation
+
+echo "Checking Python source..."
+python3 -m compileall -q "$SRC"
+
+echo "Stopping Arachne kernel and socket..."
+systemctl stop arachne-kernel.socket arachne-kernel.service
+
+echo "Deploying updated code..."
+cp "$SRC"/*.py "$DST"/
+
+echo "Clearing Python bytecode cache..."
+rm -rf "$DST/__pycache__"
+
+echo "Reloading systemd configuration..."
+systemctl daemon-reload
+
+echo "Starting Arachne kernel socket..."
+systemctl start arachne-kernel.socket
+
+systemctl is-active --quiet arachne-kernel.socket
+
+echo "Arachne kernel refreshed successfully."
+echo "The next client request will activate the updated service."
