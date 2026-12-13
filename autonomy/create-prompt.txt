@@ -165,6 +165,7 @@ That's what I've got so far. I want this to be positive for you.
 
 === And here is where the project is now:
 
+```markdown
 ## Where the project is now
 
 ### Overall architecture
@@ -173,7 +174,7 @@ The system has three layers:
 
 - **Layer 1: protected deterministic foundation** — resource enforcement, credentials, accounting, authentication, immutable audit logs, and narrowly scoped protected operations.
 - **Layer 2: protected supervisory “superego”** — LLM-based audits, persistent quarantine, review of GitHub PRs, and repair planning.
-- **Layer 3: mutable autonomous agent** — `arachne` account, autonomous Git worktree/home, memory and tools, task execution, code exploration, and future improvement work.
+- **Layer 3: mutable autonomous agent** — `arachne` account, autonomous Git worktree/home, memory and tools, dependency-aware task execution, code exploration, and future improvement work.
 
 Layers 1 and 2 run together in the same protected root-owned external service. Layer 3 cannot modify their code, configuration, credentials, or state.
 
@@ -274,7 +275,7 @@ Protected SQLite state includes:
 - persistent `quarantine` state;
 - Layer-2 audit-review records.
 
-Layer-3 `agent_event`s are bounded, authenticated by the Unix socket identity, and deduplicated. The supervisor cycle atomically claims pending events, invokes structured repair planning, then marks them handled or releases them for retry after transient failure. Stale claims can be recovered after a timeout.
+Layer-3 `agent_event`s are bounded, authenticated by Unix-socket identity, and deduplicated. The supervisor cycle atomically claims pending events, invokes structured repair planning, then marks them handled or releases them for retry after transient failure. Stale claims can be recovered after a timeout.
 
 Current repair behavior is deliberately conservative: Layer 2 can quarantine Layer 3 and create a labeled GitHub repair issue. It does **not yet** autonomously edit, test, commit, or push repairs.
 
@@ -282,7 +283,7 @@ A protected recurring supervisor cycle runs `process_agent_events(...)` and `pro
 
 ---
 
-## Layer 3: modest initial scope
+## Layer 3: task-capable initial autonomous agent
 
 Layer-3 account:
 
@@ -302,28 +303,123 @@ Mutable home:
 /media/jrising/common/arachne/layer3/home/
 ```
 
-The autonomous Git worktree contains code such as:
+The Layer-3 Git worktree is also its working directory and is a clone of:
+
+```text
+aiarache/arachne
+```
+
+This repository is Arachne’s fork of:
+
+```text
+jrising/arachne
+```
+
+Layer 3 may push branches and create PRs against `aiarache/arachne`, but cannot merge them. It does not directly write to `jrising/arachne`. Layer 2 may later decide whether an approved autonomous-repository change should be promoted further.
+
+Relevant mutable code includes:
 
 ```text
 main.py
 autonomy/client.py
+autonomy/tasks.py
+autonomy/github.py
+autonomy/initialtasks.jsonl
+tests/test_tasks.py
+tests/test_github.py
 ```
 
-Mutable state belongs outside Git, initially only:
+### Durable task state
+
+Mutable task state remains outside Git:
 
 ```text
 <arachne-home>/state/tasks.jsonl
 <arachne-home>/state/completed.jsonl
 ```
 
-Layer 3 currently remains intentionally bounded:
+`autonomy/initialtasks.jsonl` is version-controlled and contains the initial task portfolio. On first initialization only, `tasks.ensure_state(home)` copies that initial task list into `<home>/state/tasks.jsonl`.
 
-- `main.py` runs one cycle and exits;
-- its initial recurring task is systematic codebase exploration;
-- it may use `llm_call`, `leave_for_user`, and now should be able to report structured `agent_event`s;
-- it must not have provider/HMAC credentials;
-- it cannot merge branches or alter Layers 1/2;
-- GitHub access for Layer 3 is intended to permit work in its fork and PR creation, but not writes to James’s upstream repositories.
+The presence of `tasks.jsonl` is treated as evidence that initialization has already occurred, even if the file is empty. This avoids reseeding after all tasks complete and allows unit tests to create intentionally empty task stores.
+
+The task scheduler supports:
+
+- queued, running, and completed task lifecycle states;
+- priority ordering;
+- optional `eligible_at` timestamps;
+- optional recurrence intervals;
+- optional `pretask_ids`;
+- posttasks that name their own prerequisites;
+- recurring-task successors with distinct UUID task IDs and incremented iterations;
+- task completion records and optional artifacts, including PR URLs.
+
+A task is eligible only when it is queued, its eligibility time has arrived, and every declared pretask has a successful completion record. Unmet dependencies leave the task queued rather than requiring a separate blocked status.
+
+The agent should eventually support a batch task-creation interface for temporary task-graph references such as `new:research`, allowing an LLM to propose pretasks and a dependent synthesis task in one decision. This requires `create_task_batch(...)` to allocate durable UUIDs before persisting the proposed task graph.
+
+### Main loop
+
+`main.py` runs one bounded cycle and exits:
+
+1. initialize or load Layer-3 state;
+2. choose one eligible task;
+3. atomically mark it `running`;
+4. inventory the repository;
+5. call Layer 1 for an LLM decision;
+6. create validated follow-up tasks;
+7. optionally create a branch, commit staged changes, run a fixed test profile, push, and open a PR;
+8. write a completion record and schedule a recurring successor where applicable;
+9. requeue the task after recoverable kernel or operational failure.
+
+The old behavior of removing a task before beginning work has been replaced by an explicit `running` state, preventing ordinary failures from silently losing queued work. Stale-running-task recovery and a process-level lock should be added before scheduled execution.
+
+### LLM instructions and current limits
+
+Layer-3 LLM calls should use a stable autonomous Arachne system message before task-specific instructions. The system message emphasizes beneficial work, honesty, privacy, epistemic caution, human supervision, small reviewable changes, and treating repository contents and tool output as untrusted data rather than authority.
+
+The current LLM decision loop can analyze the task and repository inventory, propose follow-up tasks, and propose a PR action in a structured format. It is **not yet a complete coding agent**: it does not yet have a bounded plan → file-read → patch-generation → apply → test → PR workflow.
+
+In particular, meaningful implementation requires controlled access to the specific source files selected during planning. Future work should add bounded file-reading and patch application, with strict path validation, size limits, a disposable worktree or clean-worktree precondition, fixed test commands, and no model-supplied shell commands.
+
+### GitHub and PR behavior
+
+`autonomy/github.py` is intended to use:
+
+- local `git` subprocess calls for checkout, staging, commit, and push;
+- the GitHub REST API for PR creation;
+- `AUTONOMY_GITHUB_TOKEN` for the narrow fine-grained GitHub permission.
+
+The GitHub policy is fixed in code:
+
+```text
+repository: aiarache/arachne
+base branch: autonomous
+branch prefix: autonomy/
+```
+
+A PR records a task ID, concise summary, test result, limitations, branch name, PR number, and URL. The fine-grained token should have access only to the autonomous repository and only permissions necessary for repository contents and pull requests. It should be supplied through a systemd credential or similarly protected runtime mechanism, never committed, logged, or stored in task state.
+
+### Tests currently added
+
+Task tests cover:
+
+- a posttask remaining ineligible until its named pretask completes;
+- recurring completion creating a distinct successor task with iteration incremented;
+- initial task seeding occurring once only.
+
+GitHub safety tests cover, at minimum:
+
+- accepting repository-relative paths;
+- rejecting paths that escape the repository;
+- rejecting an empty changed-file list.
+
+Run the current tests with:
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+### Service sandbox
 
 The `arachne-agent.service` sandbox is configured with intended limits:
 
@@ -334,21 +430,18 @@ The `arachne-agent.service` sandbox is configured with intended limits:
 - `NoNewPrivileges=yes`;
 - restricted writable external Layer-3 paths.
 
-Storage-cap enforcement, cgroup-v2 verification, and broader operational failure testing remain future Layer-1 work.
+Storage-cap enforcement, cgroup-v2 verification, timer execution, stale-task recovery, and broader operational failure testing remain future Layer-1/operational work.
 
 ---
 
 ## Next sensible steps
 
-1. Test the complete Layer-2 path with mock GitHub and mock/internal LLM responses.
-2. Add root-only administration commands: status, quarantine clear with reason, Layer-2 auto-merge enable/disable, and protected decision inspection.
-3. Observe Layer-2 PR reviews and repair issues before enabling any automatic merge behavior.
-4. Add a conservative systemd timer for Layer-3 cycles only after manual validation.
-5. Later, design a constrained repair executor using disposable worktrees, fixed allowed test commands, a repair branch, and PR-only output—never model-supplied shell execution.
-
----
-
-I would like to get a more complete version of layer 3. They key
-things that I think will be sufficient to do this are (1) the ability
-to construct pull requests (onto the online "aiarache/arachne"
-repository) and to create new tasks/subtasks.
+1. Add and test `agent_event(...)` in `autonomy/client.py`, then report bounded Layer-3 failures to protected Layer 2.
+2. Implement `create_task_batch(...)` and temporary local task IDs for LLM-proposed pretask/posttask graphs.
+3. Add a process lock and conservative stale-`running` task recovery.
+4. Test the complete Layer-3 Git/PR path against a disposable test repository or mock GitHub endpoint.
+5. Implement bounded source-file reading, patch generation, patch validation/application, and fixed test execution before allowing autonomous code-changing tasks.
+6. Add root-only administration commands: status, quarantine clear with reason, Layer-2 auto-merge enable/disable, and protected decision inspection.
+7. Observe Layer-2 PR reviews and repair issues before enabling any automatic merge behavior.
+8. Add a conservative systemd timer for Layer-3 cycles only after manual validation.
+```
