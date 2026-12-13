@@ -257,6 +257,10 @@ ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/arachne-kernel /run/arachne-kernel
 
+RuntimeDirectory=arachne-kernel
+RuntimeDirectoryMode=0750
+UMask=0027
+
 [Install]
 WantedBy=multi-user.target
 ```
@@ -276,6 +280,16 @@ ls -l /run/arachne-kernel/llm.sock
 ```
 
 The socket should be owned by `arachne-kernel:arachne-llm`, with mode `0660`.
+
+Create the dashboard group:
+```bash
+sudo groupadd --system arachne-dashboard
+```
+
+Add the Flask user:
+```bash
+sudo usermod -aG arachne-dashboard arachne
+```
 
 ---
 
