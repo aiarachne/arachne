@@ -200,6 +200,8 @@ def run_cycle(repo: Path, home: Path) -> int:
             recent_history(paths["completed"], task_id),
         )
 
+        print(decision)
+        
         artifacts = []
         pr = decision.get("pull_request")
 
