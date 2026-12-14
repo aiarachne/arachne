@@ -112,7 +112,10 @@ def gemini_count_tokens(generate_payload: dict) -> dict:
     return gemini_request(
         "countTokens",
         {
-            "generateContentRequest": generate_payload,
+            "generateContentRequest": {
+                "model": f"models/{MODEL}",
+                **generate_payload
+            }
         },
     )
 

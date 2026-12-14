@@ -134,10 +134,9 @@ def recent_history(completed_path: Path, task_id: str) -> List[Dict[str, Any]]:
     return matching[-MAX_HISTORY_RECORDS:]
 
 
-def decide(task, inventory, history):
+def decide(task, history):
     prompt = {
         "task": task,
-        "inventory": inventory,
         "history": history,
         "required_json_schema": {
             "report": "Markdown string",
@@ -169,7 +168,7 @@ def decide(task, inventory, history):
             {"role": "system", "content": AUTONOMOUS_SYSTEM_MESSAGE},
             {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
         ],
-        max_output_tokens=1800,
+        max_output_tokens=8_192,
         timeout_seconds=150,
     )
     try:
@@ -196,10 +195,8 @@ def run_cycle(repo: Path, home: Path) -> int:
     ))
 
     try:
-        inventory = safe_repo_inventory(repo)
         decision = decide(
             task,
-            inventory,
             recent_history(paths["completed"], task_id),
         )
 

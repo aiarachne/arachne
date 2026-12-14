@@ -339,7 +339,7 @@ async def review_call(
                 {"role": "user", "content": json.dumps(review_input)},
             ],
             purpose="layer2-audit",
-            max_output_tokens=300,
+            max_output_tokens=1024,
             actor="layer2",
         )
         review = _parse_review(audit_text)
