@@ -102,6 +102,19 @@ async def initialize_runtime() -> None:
         publish_dashboard_status()
         _runtime_initialized = True
 
+def gemini_count_tokens(generate_payload: dict) -> dict:
+    """
+    Count tokens for a GenerateContent request, including system instruction.
+
+    countTokens has a distinct request schema: generation settings and the
+    system instruction belong inside generateContentRequest.
+    """
+    return gemini_request(
+        "countTokens",
+        {
+            "generateContentRequest": generate_payload,
+        },
+    )
 
 async def dispatch_request(request: dict) -> dict:
     """Handle an already-authenticated, decoded kernel request."""
@@ -131,13 +144,11 @@ async def dispatch_request(request: dict) -> dict:
                 "Autonomous Agent is quarantined pending supervisory and human review."
             )
 
-        print("BB")
-        count = await run_blocking(gemini_request, "countTokens", payload)
+        count = await run_blocking(gemini_count_tokens, payload)
         input_tokens = count.get("totalTokens")
         if not isinstance(input_tokens, int) or input_tokens < 0:
             raise Denied("Gemini countTokens returned invalid usage.")
 
-        print("CC")
         reservation_id, _ = reserve_budget(request_id, input_tokens, max_output)
 
         try:
@@ -477,7 +488,7 @@ async def accounted_llm_text_call(
     _, payload, max_output = validate_and_convert(request)
 
     # Include systemInstruction: otherwise system-prompt tokens are omitted.
-    count = await run_blocking(gemini_request, "countTokens", payload)
+    count = await run_blocking(gemini_count_tokens, payload)
     input_tokens = count.get("totalTokens")
     if not isinstance(input_tokens, int) or input_tokens < 0:
         raise Denied("Gemini countTokens returned invalid usage.")
