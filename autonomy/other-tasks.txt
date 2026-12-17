@@ -1,0 +1,26 @@
+And here are additional tasks to include in the initial list (but they
+shouldn't recur in this form, since they're just feature
+improvements-- though, perhaps they will spawn longer implementing
+tasks that do recur until complete):
+
+ - From James: Improve the flask model selection process, which currently does not
+ do a good job of realizing when it needs to have a more advanced
+ model.
+ - From James: Improve the flask tool system so that it can find relevant existing
+ materials across the file system, planet content, and personal wikis.
+ - From James: Improve the flask planning process, so that it more frequently will
+ kick of a multi-step collect, build, verify process.
+ - From James: Provide a way for autonomy-side tasks to be summarized in the
+ service-side flask system, and new tasks to be added/prioritized
+ within the service-side flask system. This will require a call-back
+ to the autonomous server, since it is different from teh typical
+ interface servers.
+ - From James: Improve the flask system so that people need to log in, but when
+ they log in, memories are associated with them.
+ - From James: Create a system so that the flask chat logs and data files can be
+ moved out of the git repo, but still can be synced across the
+ multiple servers.
+ - Extend kernel.py llm_call so that both a fast/cheap
+ (gemini-3.6-flash) model can be selected and a smart (gpt-5.6-terra)
+ can be. Perhaps in this also integrate a cleaner version of chatwrap
+ adapter and model selection code into llm_call.

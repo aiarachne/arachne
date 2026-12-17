@@ -11,6 +11,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
+from dotenv import load_dotenv
+
+load_dotenv()
 
 GITHUB_API = "https://api.github.com"
 
@@ -18,14 +21,14 @@ GITHUB_API = "https://api.github.com"
 SUPERVISED_REPOS = {
     # Upstream repository where normal service-side PRs are proposed.
     "jrising/arachne": {
-        "fork_owner": "aiarache",
-        "mergeable_base_branches": set(),  # Never auto-merge upstream initially.
+        "fork_owner": "aiarachne",
+        "mergeable_base_branches": set(),  # Keep auto-merge disabled initially
     },
 
     # Layer-3's own fork.  Layer 2 may merge reviewed changes here.
-    "aiarache/arachne": {
-        "fork_owner": "aiarache",
-        "mergeable_base_branches": {"autonomous"},
+    "aiarachne/arachne": {
+        "fork_owner": "aiarachne",
+        "mergeable_base_branches": {"master"},
     },
 }
 
@@ -45,6 +48,8 @@ def github_request(
     url = GITHUB_API + path
     body = None if payload is None else json.dumps(payload).encode("utf-8")
 
+    print(url)
+    
     request = urllib.request.Request(
         url,
         data=body,
@@ -52,7 +57,7 @@ def github_request(
         headers={
             "Accept": "application/vnd.github+json",
             "Authorization": "Bearer " + TOKEN,
-            "X-GitHub-Api-Version": "2022-11-28",
+            "X-GitHub-Api-Version": "2026-03-10",
             "User-Agent": "arachne-superego",
             **({"Content-Type": "application/json"} if body else {}),
         },
@@ -201,3 +206,33 @@ def create_repair_issue(repo: str, title: str, body: str) -> Dict[str, Any]:
             "labels": ["arachne-repair"],
         },
     )
+
+def create_pull_request(
+    repo: str, head: str, base: str, title: str, body: str
+) -> Dict[str, Any]:
+    if repo not in SUPERVISED_REPOS:
+        raise GitHubError("Repository is not supervised.")
+    return github_request(
+        "POST",
+        "/repos/%s/pulls" % urllib.parse.quote(repo, safe="/"),
+        {
+            "title": title[:256],
+            "head": head,
+            "base": base,
+            "body": body[:60000],
+            "maintainer_can_modify": False,
+        },
+    )
+
+
+def find_open_pull_request(
+    repo: str, head: str, base: str
+) -> Optional[Dict[str, Any]]:
+    query = urllib.parse.urlencode({
+        "state": "open", "head": head, "base": base, "per_page": 1,
+    })
+    result = github_request(
+        "GET",
+        "/repos/%s/pulls?%s" % (urllib.parse.quote(repo, safe="/"), query),
+    )
+    return result[0] if result else None

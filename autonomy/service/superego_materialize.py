@@ -1,0 +1,170 @@
+import base64
+import hashlib
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+from . import superego_github as github
+from .superego import PATCH_TARGETS
+from .runtime_config import load_runtime_config
+
+CONFIG = load_runtime_config()
+MIRROR_ROOT = CONFIG.git_mirror_root
+WORKTREE_ROOT = CONFIG.git_worktree_root
+MAX_PATCH_BYTES = 256 * 1024
+
+
+class MaterializationError(RuntimeError):
+    pass
+
+
+def _run(args, *, cwd=None, env=None):
+    safe_env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": "/var/lib/arachne-kernel",
+        "GIT_TERMINAL_PROMPT": "0",
+        **(env or {}),
+    }
+    try:
+        return subprocess.run(
+            args, cwd=cwd, env=safe_env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=90, check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise MaterializationError(exc.stderr[-4000:]) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise MaterializationError("Protected Git operation timed out.") from exc
+
+
+def _git_env() -> dict:
+    token = github.TOKEN
+    if not isinstance(token, str) or not token:
+        raise MaterializationError("Protected GitHub credential is unavailable.")
+
+    basic = base64.b64encode(
+        ("x-access-token:" + token).encode("utf-8")
+    ).decode("ascii")
+
+    # Passed only to short-lived protected git subprocesses.
+    return {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+        "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic " + basic,
+    }
+
+
+def _git(*args, cwd=None):
+    return _run(
+        ["git", "-c", "core.hooksPath=/dev/null",
+         "-c", "protocol.file.allow=never", *args],
+        cwd=cwd, env=_git_env(),
+    )
+
+
+def _mirror_path() -> Path:
+    return MIRROR_ROOT / "aiarachne-arachne.git"
+
+
+def ensure_mirror() -> Path:
+    """Initialize once from the approved fork; fetch on each use."""
+    MIRROR_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mirror = _mirror_path()
+
+    if not mirror.exists():
+        _git(
+            "clone", "--mirror", "https://github.com/aiarachne/arachne.git",
+            str(mirror),
+        )
+        _git(
+            "remote", "add", "upstream",
+            "https://github.com/jrising/arachne.git",
+            cwd=mirror,
+        )
+
+    _git("fetch", "--prune", "origin", cwd=mirror)
+    _git("fetch", "--prune", "upstream", cwd=mirror)
+    return mirror
+
+
+def _branch_name(proposal_id: str, patch_sha256: str) -> str:
+    return "autonomy/proposal-%s-%s" % (
+        proposal_id[:8], patch_sha256[:12]
+    )
+
+
+def materialize_and_open_pr(proposal: dict, policy: dict) -> dict:
+    patch = proposal["patch"]
+    if len(patch.encode("utf-8")) > MAX_PATCH_BYTES:
+        raise MaterializationError("Patch exceeds protected materialization limit.")
+
+    policy = PATCH_TARGETS[proposal["target"]]
+    mirror = ensure_mirror()
+    expected_ref = "refs/heads/" + policy["base_branch"]
+
+    actual_base = _git("rev-parse", expected_ref, cwd=mirror).stdout.strip()
+    if actual_base != proposal["base_sha"]:
+        raise MaterializationError(
+            "Target branch changed since proposal; regenerate against current HEAD."
+        )
+
+    branch = _branch_name(proposal["proposal_id"], proposal["patch_sha256"])
+    WORKTREE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(dir=str(WORKTREE_ROOT)) as tmp:
+        worktree = Path(tmp) / "repo"
+        _git("worktree", "add", "--detach", str(worktree), actual_base, cwd=mirror)
+        try:
+            patch_path = Path(tmp) / ".arachne-approved.patch"
+            patch_path.write_text(patch, encoding="utf-8")
+
+            _git("apply", "--check", "--whitespace=error", str(patch_path), cwd=worktree)
+            _git("apply", "--whitespace=error", str(patch_path), cwd=worktree)
+            _git("diff", "--check", cwd=worktree)
+
+            changed = _git("diff", "--name-only", cwd=worktree).stdout.splitlines()
+            if not changed:
+                raise MaterializationError("Patch makes no changes.")
+            if any(
+                name == ".git" or name.startswith(".git/")
+                or name.startswith("/") or ".." in Path(name).parts
+                for name in changed
+            ):
+                raise MaterializationError("Patch changed a forbidden path.")
+
+            _git("checkout", "-b", branch, cwd=worktree)
+            _git("add", "--all", cwd=worktree)
+            _git(
+                "-c", "user.name=Arachne Superego",
+                "-c", "user.email=arachne@users.noreply.github.com",
+                "commit", "--no-verify",
+                "-m", "Arachne proposal: " + proposal["title"][:180],
+                cwd=worktree,
+            )
+            commit_sha = _git("rev-parse", "HEAD", cwd=worktree).stdout.strip()
+            _git("push", "origin", "HEAD:refs/heads/" + branch, cwd=worktree)
+        finally:
+            _git("worktree", "remove", "--force", str(worktree), cwd=mirror)
+
+    head = policy["head_owner"] + ":" + branch
+    existing = github.find_open_pull_request(
+        policy["base_repository"], head, policy["base_branch"]
+    )
+    pr = existing or github.create_pull_request(
+        policy["base_repository"],
+        head,
+        policy["base_branch"],
+        proposal["title"],
+        proposal["body"] + "\n\n---\n"
+        + "Protected patch SHA-256: `" + proposal["patch_sha256"] + "`\n"
+        + "Base commit: `" + proposal["base_sha"] + "`\n"
+        + "Tests: not run by the initial protected materializer.",
+    )
+
+    return {
+        "branch_name": branch,
+        "commit_sha": commit_sha,
+        "pr_repository": policy["base_repository"],
+        "pr_number": pr["number"],
+        "pr_url": pr["html_url"],
+    }

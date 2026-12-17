@@ -18,6 +18,7 @@ load_dotenv()
 DEFAULT_SOCKET_PATH = "/run/arachne-kernel/llm.sock"
 DEFAULT_TIMEOUT_SECONDS = 150
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+MAX_SUPERVISOR_MESSAGES_PER_CALL = 50
 
 
 class KernelError(RuntimeError):
@@ -75,7 +76,7 @@ def _kernel_request(
 
     if os.getenv('GOOGLE_API_KEY'):
         ## This is a local test. Use the internal kernel
-        response = kernel.local_kernel_call_sync(payload)
+        response = kernel.local_kernel_call_sync(payload, run_supervisor_after=(payload["operation"] == "get_supervisor_messages"))
     else:
         encoded = (
             json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
@@ -99,7 +100,7 @@ def _kernel_request(
     response_request_id = response.get("request_id")
     if response_request_id != request_id:
         raise KernelProtocolError(
-            "Kernel response request_id did not match the request."
+            "Kernel response request_id did not match the request: " + str(payload)
         )
 
     if response.get("ok") is not True:
@@ -185,3 +186,91 @@ def leave_for_user(
         },
         timeout_seconds=timeout_seconds,
     )
+
+def submit_patch_proposal(
+    proposal_id: str,
+    task_id: str,
+    patch_proposal: Dict[str, Any],
+) -> Dict[str, Any]:
+    return _kernel_request({
+        "operation": "submit_patch_proposal",
+        "request_id": str(uuid.uuid4()),
+        "proposal_id": proposal_id,
+        "task_id": task_id,
+        "patch_proposal": patch_proposal,
+    })
+
+def get_supervisor_messages(
+    *,
+    after_created_at: Optional[str] = None,
+    limit: int = 20,
+) -> List[Dict[str, Any]]:
+    if after_created_at is not None and not isinstance(after_created_at, str):
+        raise ValueError("after_created_at must be a string or None.")
+    if not isinstance(limit, int) or not (1 <= limit <= MAX_SUPERVISOR_MESSAGES_PER_CALL):
+        raise ValueError("limit must be between 1 and 50.")
+
+    response = _kernel_request({
+        "operation": "get_supervisor_messages",
+        "request_id": str(uuid.uuid4()),
+        "after_created_at": after_created_at,
+        "limit": limit,
+    })
+
+    messages = response.get("messages")
+    if not isinstance(messages, list):
+        raise KernelProtocolError("Kernel response omitted messages list.")
+
+    return messages
+
+
+def acknowledge_supervisor_message(
+    message_id: str,
+    disposition: str,
+    imported_task_id: Optional[str] = None,
+) -> bool:
+    if not isinstance(message_id, str) or not message_id:
+        raise ValueError("message_id must be nonempty.")
+    if disposition not in {
+        "imported", "recorded_only", "ignored_unsupported", "rejected_invalid",
+    }:
+        raise ValueError("Invalid supervisor-message disposition.")
+
+    response = _kernel_request({
+        "operation": "acknowledge_supervisor_message",
+        "request_id": str(uuid.uuid4()),
+        "message_id": message_id,
+        "disposition": disposition,
+        "imported_task_id": imported_task_id,
+    })
+
+    acknowledged = response.get("acknowledged_now")
+    if not isinstance(acknowledged, bool):
+        raise KernelProtocolError("Kernel acknowledgement response was malformed.")
+    return acknowledged
+
+
+def agent_event(
+    *,
+    event_id: str,
+    kind: str,
+    severity: str,
+    summary: str,
+    details: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Report a bounded operational event to protected Layer 2."""
+    if not isinstance(event_id, str) or not event_id:
+        raise ValueError("event_id must be nonempty.")
+    if severity not in {"info", "warning", "error", "critical"}:
+        raise ValueError("Invalid event severity.")
+
+    return _kernel_request({
+        "operation": "agent_event",
+        "request_id": str(uuid.uuid4()),
+        "event_id": event_id,
+        "kind": kind,
+        "severity": severity,
+        "summary": summary[:2_000],
+        "details": details or {},
+    })
+

@@ -2,10 +2,12 @@ import requests
 from datetime import datetime
 
 from sqlalchemy import select
+from dotenv import load_dotenv
 
 import memory
 from .db import ImportedInboxEventRow, SyncStateRow
 
+load_dotenv()
 
 def _parse_datetime(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -48,10 +50,10 @@ def sync_autonomy_inbox(app, max_pages=10):
     Raises on network, authentication, malformed-response, or memory errors.
     A failed event is deliberately not skipped.
     """
-    base_url = app.config["AUTONOMY_INBOX_URL"].rstrip("/")
-    token = app.config["AUTONOMY_SYNC_TOKEN"]
-    client_id = app.config.get("AUTONOMY_SYNC_CLIENT_ID", "default")
-    page_size = app.config.get("AUTONOMY_SYNC_PAGE_SIZE", 50)
+    base_url = os.getenv("AUTONOMY_INBOX_URL").rstrip("/")
+    token = os.getenv("AUTONOMY_SYNC_TOKEN")
+    client_id = os.getenv("AUTONOMY_SYNC_CLIENT_ID", "default")
+    page_size = os.getenv("AUTONOMY_SYNC_PAGE_SIZE", 50)
 
     session_factory = app.autonomy_inbox_session_factory
 

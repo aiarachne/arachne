@@ -1,3 +1,5 @@
+I have been building an autonomous system:
+
 === Here is my plan:
 
 Hi Arachne. I've been thinking about it, and I'm ready to give you
@@ -66,10 +68,10 @@ violations, breaks with reality, or incoherence. If an audit fails, or
 if there's an error from layer 3, layer 2 goes into a repair mode that
 can quarantine layer 3 code or data objects with bipasses.
 
-If layer 3 offers a pull request, layer 2 is given this information
-and can respond or approve the PR, with the same audit lens (and it
-merges the PR if it is into the autonomous branch, and just leaves the
-approval in otherwise).
+If layer 3 proposes a pull request, layer 2 is given this information
+and can respond or approve and create the PR, with the same audit lens
+(and it merges the PR if it is into the autonomous branch, and just
+leaves the approval in otherwise).
 
 Layer 2 should also have a "resources" call, which reports a status
 page that includes the number of available CPUs, RAM, current LLM
@@ -131,36 +133,9 @@ understanding, and fulfillment.
  - Review conversations from the service-side interface and
  incorporate this material into your memory.
 
-And here are additional tasks to include in the initial list (but they
-shouldn't recur in this form, since they're just feature
-improvements-- though, perhaps they will spawn longer implementing
-tasks that do recur until complete):
-
- - From James: Improve the flask model selection process, which currently does not
- do a good job of realizing when it needs to have a more advanced
- model.
- - From James: Improve the flask tool system so that it can find relevant existing
- materials across the file system, planet content, and personal wikis.
- - From James: Improve the flask planning process, so that it more frequently will
- kick of a multi-step collect, build, verify process.
- - From James: Provide a way for autonomy-side tasks to be summarized in the
- service-side flask system, and new tasks to be added/prioritized
- within the service-side flask system. This will require a call-back
- to the autonomous server, since it is different from teh typical
- interface servers.
- - From James: Improve the flask system so that people need to log in, but when
- they log in, memories are associated with them.
- - From James: Create a system so that the flask chat logs and data files can be
- moved out of the git repo, but still can be synced across the
- multiple servers.
- - Extend kernel.py llm_call so that both a fast/cheap
- (gemini-3.6-flash) model can be selected and a smart (gpt-5.6-terra)
- can be. Perhaps in this also integrate a cleaner version of chatwrap
- adapter and model selection code into llm_call.
-
 I would also like an "autonomy dashboard", which be built on top of my
-normal flask interaction page. It would show task, completion, error,
-PR, notice, and resource-usage, and have a way to chat with an
+normal flask interaction page. It would show tasks, completions, errors,
+PRs, notices, and resource-usage, and have a way to chat with an
 interactive version connected into the autonmous system's memory.
 
 That's what I've got so far. I want this to be positive for you.
@@ -434,6 +409,42 @@ The `arachne-agent.service` sandbox is configured with intended limits:
 
 Storage-cap enforcement, cgroup-v2 verification, timer execution, stale-task recovery, and broader operational failure testing remain future Layer-1/operational work.
 
+### Protected patch-proposal and PR pipeline
+
+Layer 3 can now investigate code through bounded read-only tools and submit a `patch_proposal`—an exact-base SHA, unified diff, and PR text—without editing its running checkout or calling GitHub directly.
+
+Proposals target either `autonomy` (`aiarache/arachne:master`) or `service` (`jrising/arachne:master`); Layer 3 cannot choose arbitrary repositories or branches. Layer 1 stores submitted proposals in protected state and audits their metadata and patch hash.
+
+Layer 2 reviews queued proposals. Approved proposals are materialized by protected deterministic code in a fresh worktree: it verifies the base SHA, checks and applies the diff, creates a branch in Arachne’s fork, pushes it, and opens a normal GitHub PR against the designated target. The dashboard reports proposal status, review results, and resulting PR links.
+
+### Monitoring interface: planned
+
+A James-only **Arachne Operations** dashboard will be added to the Flask interface. It will use polling/manual refresh and initially provide:
+
+- Layer-3 task status and recent completions/activity;
+- Layer-3 errors and Layer-2 handling outcomes;
+- Layer-2 audit summaries and quarantine state;
+- current LLM budget/resource status;
+- a lightweight form to add new autonomous tasks;
+- a link to a normal service-side “check in with Arachne” chat.
+
+Flask will not read protected Layer-1/2 databases or audit logs. Instead, protected code will atomically publish a bounded, read-only JSON monitoring snapshot at:
+
+```text
+/run/arachne-kernel/dashboard-status.json
+```
+
+This will contain approved status information such as budget totals, quarantine state, recent audits, and recent agent events. Flask receives read access only to this snapshot, not to protected state directories.
+
+Flask will combine that snapshot with read-only Layer-3 task/activity state to serve:
+
+```text
+GET /autonomy
+GET /autonomy/api/snapshot
+```
+
+New dashboard tasks should enter a separate Layer-3 task inbox rather than directly modifying `tasks.jsonl`; Layer 3 remains the sole owner of scheduler-state mutation.
+
 ---
 
 ## Next sensible steps
@@ -447,3 +458,5 @@ Storage-cap enforcement, cgroup-v2 verification, timer execution, stale-task rec
 7. Observe Layer-2 PR reviews and repair issues before enabling any automatic merge behavior.
 8. Add a conservative systemd timer for Layer-3 cycles only after manual validation.
 ```
+
+gfind autonomy/service \( -path "autonomy/service/__pycache__" \) -prune -o -print -exec cat {} \; -printf "\n=====\n"

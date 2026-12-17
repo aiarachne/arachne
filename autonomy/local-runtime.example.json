@@ -1,0 +1,11 @@
+{
+    "repo_root": "../..",
+    "layer3_home": "autonomy-home",
+    "layer3_state": "autonomy-state",
+    "layer3_repo": "autonomy-home/repos/arachne",
+    "kernel_state": "autonomy-state/kernel",
+    "dashboard_status": "autonomy-state/dashboard-status.json",
+    "git_mirror_root": "autonomy-state/kernel/git-mirrors",
+    "git_worktree_root": "autonomy-state/kernel/worktrees",
+    "socket_path": "autonomy-state/kernel/llm.sock"
+}

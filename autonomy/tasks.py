@@ -50,14 +50,13 @@ def _initial_tasks_path() -> Path:
     return Path(__file__).resolve().with_name("initialtasks.jsonl")
 
 
-def ensure_state(home: Path) -> Dict[str, Path]:
-    state = home / "state"
-    state.mkdir(parents=True, exist_ok=True)
+def ensure_state(layer3_state: Path) -> Dict[str, Path]:
+    layer3_state.mkdir(parents=True, exist_ok=True)
 
     paths = {
-        "state": state,
-        "tasks": state / "tasks.jsonl",
-        "completed": state / "completed.jsonl",
+        "state": layer3_state,
+        "tasks": layer3_state / "tasks.jsonl",
+        "completed": layer3_state / "completed.jsonl",
     }
 
     tasks_path = paths["tasks"]
@@ -251,3 +250,27 @@ def create_task_batch(
         created.append(task)
 
     return created
+
+def find_task_by_source_message(paths, message_id):
+    for task in read_jsonl(paths["tasks"]):
+        if task.get("source_message_id") == message_id:
+            return task
+    return None
+
+def create_imported_task(paths, task_spec, message_id):
+    existing = find_task_by_source_message(paths, message_id)
+    if existing is not None:
+        return existing
+
+    task = dict(task_spec)
+    task["task_id"] = str(uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        "arachne:supervisor-outbox:" + message_id,
+    ))
+    task["source_message_id"] = message_id
+    task["status"] = "queued"
+    task["created_at"] = datetime.now(timezone.utc).isoformat()
+    task["iteration"] = 1
+
+    append_jsonl(paths["tasks"], task)  # use your existing locked/atomic writer
+    return task

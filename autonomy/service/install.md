@@ -375,7 +375,9 @@ PY
 
 ---
 
-## 9. Final safety checks
+## 9. Collect git repository
+
+## 10. Final safety checks
 
 Confirm the agent cannot read kernel secrets:
 

@@ -1,0 +1,12 @@
+{
+    "repo_root": "/media/jrising/common/arachne/layer3/home/arachne",
+    "layer3_home": "/media/jrising/common/arachne/layer3/home/arachne",
+    "layer3_state": "/media/jrising/common/arachne/layer3/state",
+    "layer3_repo": "/media/jrising/common/arachne/layer3/home/arachne/repos/arachne",
+    "kernel_state": "/var/lib/arachne-kernel",
+    "dashboard_status": "/run/arachne-kernel/dashboard-status.json",
+    "git_mirror_root": "/var/lib/arachne-kernel/git-mirrors",
+    "git_worktree_root": "/var/lib/arachne-kernel/worktrees",
+    "socket_path": "/run/arachne-kernel/llm.sock"
+}
+
