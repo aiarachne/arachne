@@ -793,7 +793,10 @@ async def process_patch_proposals(
                             "decision": decision["decision"],
                             "summary": decision["summary"],
                             "findings": decision["findings"],
-                            "proposal_id": proposal["proposal_id"]
+                            "proposal_id": proposal["proposal_id"],
+                            "target": proposal["target"],
+                            "base_sha": proposal["base_sha"],
+                            "patch": proposal["patch"]
                         },
                         dedupe_key="review-pr:" + _bounded_text(proposal.get("proposal_id"), 128)
                     )
@@ -815,7 +818,10 @@ async def process_patch_proposals(
                         "decision": decision["decision"],
                         "summary": decision["summary"],
                         "findings": decision["findings"],
-                        "proposal_id": proposal["proposal_id"]
+                        "proposal_id": proposal["proposal_id"],
+                        "target": proposal["target"],
+                        "base_sha": proposal["base_sha"],
+                        "patch": proposal["patch"]
                     },
                     dedupe_key="review-pr:" + _bounded_text(proposal.get("proposal_id"), 128)
                 )
@@ -1175,6 +1181,7 @@ async def process_approved_patch_proposals(
                         "task_id": proposal["task_id"],
                         "target": proposal["target"],
                         "base_sha": proposal["base_sha"],
+                        "patch": proposal["patch"],
                         "reason": reason,
                         "diagnostic": diagnostic,
                         "retryable": False,
