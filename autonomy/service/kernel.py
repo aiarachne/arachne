@@ -982,6 +982,25 @@ def claim_approved_patch_proposals(limit: int) -> List[Dict[str, Any]]:
 
     return claimed
 
+def reject_materialization(proposal_id, decision):
+    with sqlite3.connect(
+        DB_PATH, isolation_level="IMMEDIATE"
+    ) as db:
+        cursor = db.execute("""
+            UPDATE patch_proposals
+            SET status = 'request_changes',
+                claimed_at = NULL,
+                review_json = ?
+            WHERE proposal_id = ?
+              AND status = 'materializing'
+        """, (
+            canonical_json(decision),
+            proposal_id,
+        ))
+        if cursor.rowcount != 1:
+            raise RuntimeError(
+                "Proposal was no longer materializing."
+            )
 
 def record_patch_submission(proposal_id: str, result: Dict[str, Any]) -> None:
     with sqlite3.connect(DB_PATH, isolation_level="IMMEDIATE") as db:

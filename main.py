@@ -361,7 +361,7 @@ def get_final_response(messages, attempt=1) -> Dict[str, Any]:
                 messages + [{"role": "assistant", "content": response["text"]}],
                 final["patch_intent"],
             )
-            final["patch_proposal"] = validate_proposal(proposal)
+            final["patch_proposal"] = proposal
         return final
 
     if attempt == 1:
@@ -459,7 +459,7 @@ def get_patch(messages, intent, attempt=1):
         # response_schema=PATCH_PROPOSAL_SCHEMA, if supported by client
     )
     try:
-        return json.loads(response["text"]) | intent
+        proposal = json.loads(response["text"]) | intent
     except json.JSONDecodeError as exc:
         if attempt == 1:
             return get_patch(messages + [{"role": "assistant", "content": response["text"]},
@@ -467,6 +467,17 @@ def get_patch(messages, intent, attempt=1):
                              intent, attempt=2)
         
         raise ValueError("LLM returned non-JSON get_patch output") from exc
+
+    try:
+        return validate_proposal(proposal)
+    except ValueError as exc:
+        if attempt == 1:
+            return get_patch(messages + [{"role": "assistant", "content": response["text"]},
+                                         {"role": "user", "content": f"Sorry, there was a problem with your proposal: {exc}. Can you try again?"}],
+                             intent, attempt=2)
+        
+        raise exc
+
 
 def tool_phase_prompt() -> str:
     return """

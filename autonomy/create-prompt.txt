@@ -142,7 +142,6 @@ That's what I've got so far. I want this to be positive for you.
 
 === And here is where the project is now:
 
-```markdown
 ## Where the project is now
 
 ### Overall architecture
@@ -457,6 +456,5 @@ New dashboard tasks should enter a separate Layer-3 task inbox rather than direc
 6. Add root-only administration commands: status, quarantine clear with reason, Layer-2 auto-merge enable/disable, and protected decision inspection.
 7. Observe Layer-2 PR reviews and repair issues before enabling any automatic merge behavior.
 8. Add a conservative systemd timer for Layer-3 cycles only after manual validation.
-```
 
 gfind autonomy/service \( -path "autonomy/service/__pycache__" \) -prune -o -print -exec cat {} \; -printf "\n=====\n"

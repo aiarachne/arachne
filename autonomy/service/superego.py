@@ -17,6 +17,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from . import superego_github as github
+from .superego_materialize import (
+    InvalidPatchError,
+    StaleBaseError,
+    validate_patch_against_base,
+    PATCH_TARGETS
+)
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -139,23 +145,9 @@ ALLOWED_EVENT_SEVERITIES = {
     "critical",
 }
 
-PATCH_TARGETS = {
-    "autonomy": {
-        "base_repository": "aiarache/arachne",
-        "base_branch": "master",
-        "head_owner": "aiarache",
-        "git_base_remote": "origin",
-    },
-    "service": {
-        "base_repository": "jrising/arachne",
-        "base_branch": "master",
-        "head_owner": "aiarache",
-        "git_base_remote": "upstream",
-    },
-}
-
 MAX_EVENT_MESSAGE_BYTES = 16 * 1024
 MAX_EVENTS_PER_CYCLE = 3
+
 
 async def run_blocking(function, *args, **kwargs):
     loop = asyncio.get_running_loop()
@@ -780,10 +772,38 @@ async def process_patch_proposals(
     print("process_patch_proposals")
     for proposal in claim_proposals(MAX_PATCH_PROPOSALS_PER_CYCLE):
         try:
+            try:
+                await run_blocking(validate_patch_against_base, proposal)
+            except (InvalidPatchError, StaleBaseError) as exc:
+                decision = {
+                    "decision": "request_changes",
+                    "summary": "Deterministic patch validation failed.",
+                    "findings": [str(exc)],
+                }
+                finish_review(proposal["proposal_id"], decision)
+
+                if publish_layer3_message is not None:
+                    publish_layer3_message(
+                        kind="review_patch_proposal",
+                        severity="error",
+                        causation={
+                            "proposal_id": _bounded_text(proposal.get("proposal_id"), 128)
+                        },
+                        payload={
+                            "decision": decision["decision"],
+                            "summary": decision["summary"],
+                            "findings": decision["findings"],
+                            "proposal_id": proposal["proposal_id"]
+                        },
+                        dedupe_key="review-pr:" + _bounded_text(proposal.get("proposal_id"), 128)
+                    )
+                continue
+
             decision = await review_patch_proposal(
                 proposal, internal_llm_call, append_audit
             )
             finish_review(proposal["proposal_id"], decision)
+        
             if publish_layer3_message is not None:
                 publish_layer3_message(
                     kind="review_patch_proposal",
@@ -1081,10 +1101,11 @@ async def process_agent_events(internal_llm_call, append_audit, publish_layer3_m
             raise
 
 async def process_approved_patch_proposals(
-    claim_approved_proposals,
-    record_submission,
-    release_materializing_proposal,
-    append_audit,
+        claim_approved_proposals,
+        record_submission,
+        release_materializing_proposal,
+        append_audit,
+        publish_layer3_message
 ) -> None:
     print("process_approved_patch_proposals")
     from .superego_materialize import (
@@ -1116,6 +1137,55 @@ async def process_approved_patch_proposals(
                 "pr_number": result["pr_number"],
                 "pr_url": result["pr_url"],
             })
+
+        except (InvalidPatchError, StaleBaseError) as exc:
+            reason = (
+                "stale_base"
+                if isinstance(exc, StaleBaseError)
+                else "patch_does_not_apply"
+            )
+
+            diagnostic = str(exc)[:2000]
+
+            decision = {
+                "decision": "request_changes",
+                "summary": "Patch materialization failed.",
+                "findings": [diagnostic],
+            }
+
+            reject_materialization(proposal_id, decision)
+
+            append_audit({
+                "event": "layer2_patch_materialization_rejected",
+                "proposal_id": proposal_id,
+                "reason": reason,
+                "patch_sha256": proposal["patch_sha256"],
+            })
+
+            if publish_layer3_message is not None:
+                publish_layer3_message(
+                    kind="patch_materialization_failed",
+                    severity="warning",
+                    causation={
+                        "proposal_id": proposal_id,
+                        "task_id": proposal["task_id"],
+                    },
+                    payload={
+                        "proposal_id": proposal_id,
+                        "task_id": proposal["task_id"],
+                        "target": proposal["target"],
+                        "base_sha": proposal["base_sha"],
+                        "reason": reason,
+                        "diagnostic": diagnostic,
+                        "retryable": False,
+                        "recommended_action": (
+                            "Regenerate the patch against the "
+                            "current target HEAD and submit "
+                            "with a new proposal_id."
+                        ),
+                    },
+                    dedupe_key=f"materialization-failed:{proposal_id}",
+                )
 
         except MaterializationError as exc:
             print(exc)
@@ -1164,6 +1234,7 @@ async def run_cycle(
             record_submission,
             release_materializing_proposal,
             append_audit,
+            publish_layer3_message
         )
 
     await process_open_pull_requests(internal_llm_call, append_audit, publish_layer3_message)

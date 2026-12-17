@@ -5,7 +5,6 @@ import subprocess
 import tempfile
 from pathlib import Path
 from . import superego_github as github
-from .superego import PATCH_TARGETS
 from .runtime_config import load_runtime_config
 
 CONFIG = load_runtime_config()
@@ -13,10 +12,65 @@ MIRROR_ROOT = CONFIG.git_mirror_root
 WORKTREE_ROOT = CONFIG.git_worktree_root
 MAX_PATCH_BYTES = 256 * 1024
 
+PATCH_TARGETS = {
+    "autonomy": {
+        "base_repository": "aiarache/arachne",
+        "base_branch": "master",
+        "head_owner": "aiarache",
+        "git_base_remote": "origin",
+    },
+    "service": {
+        "base_repository": "jrising/arachne",
+        "base_branch": "master",
+        "head_owner": "aiarache",
+        "git_base_remote": "upstream",
+    },
+}
+
 
 class MaterializationError(RuntimeError):
     pass
 
+class InvalidPatchError(MaterializationError):
+    """The supplied patch cannot cleanly apply to its claimed base."""
+
+class StaleBaseError(MaterializationError):
+    """The target branch no longer equals the proposal's claimed base."""
+
+def _safe_git_apply_diagnostic(exc: Exception) -> str:
+    # Do not return arbitrary Git/subprocess output to Layer 3.
+    text = str(exc).lower()
+
+    if "patch does not apply" in text:
+        return "Patch context does not match the verified base revision."
+    if "corrupt patch" in text or "malformed patch" in text:
+        return "Patch is malformed."
+    if "does not exist in index" in text:
+        return "Patch refers to a file absent from the verified base revision."
+    if "already exists in working directory" in text:
+        return "Patch attempts to add a path already present in the verified base."
+    return "Patch failed Git applicability validation."
+
+def _apply_patch_checked(worktree: Path, patch_path: Path) -> None:
+    try:
+        _git(
+            "apply",
+            "--check",
+            "--index",
+            "--whitespace=error",
+            str(patch_path),
+            cwd=worktree,
+        )
+        _git(
+            "apply",
+            "--index",
+            "--whitespace=error",
+            str(patch_path),
+            cwd=worktree,
+        )
+        _git("diff", "--cached", "--check", cwd=worktree)
+    except MaterializationError as exc:
+        raise InvalidPatchError(_safe_git_apply_diagnostic(exc)) from exc
 
 def _run(args, *, cwd=None, env=None):
     safe_env = {
@@ -92,6 +146,34 @@ def _branch_name(proposal_id: str, patch_sha256: str) -> str:
         proposal_id[:8], patch_sha256[:12]
     )
 
+def validate_patch_against_base(proposal: dict) -> None:
+    policy = PATCH_TARGETS[proposal["target"]]
+    mirror = ensure_mirror()
+
+    expected_ref = (
+        f"refs/heads/{policy['base_branch']}"
+        if policy["git_base_remote"] == "origin"
+        else f"refs/remotes/{policy['git_base_remote']}/{policy['base_branch']}"
+    )
+    actual_base = _git("rev-parse", expected_ref, cwd=mirror).stdout.strip()
+
+    if actual_base != proposal["base_sha"]:
+        raise StaleBaseError(
+            "The target branch changed after this patch was generated."
+        )
+
+    WORKTREE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(WORKTREE_ROOT)) as tmp:
+        worktree = Path(tmp) / "repo"
+        patch_path = Path(tmp) / ".arachne-approved.patch"
+        patch_path.write_text(proposal["patch"], encoding="utf-8")
+
+        _git("worktree", "add", "--detach", str(worktree), actual_base, cwd=mirror)
+        try:
+            _apply_patch_checked(worktree, patch_path)
+        finally:
+            _git("worktree", "remove", "--force", str(worktree), cwd=mirror)
+
 
 def materialize_and_open_pr(proposal: dict, policy: dict) -> dict:
     patch = proposal["patch"]
@@ -100,13 +182,18 @@ def materialize_and_open_pr(proposal: dict, policy: dict) -> dict:
 
     policy = PATCH_TARGETS[proposal["target"]]
     mirror = ensure_mirror()
-    expected_ref = "refs/heads/" + policy["base_branch"]
+    remote = policy["git_base_remote"]
+    branch = policy["base_branch"]
+
+    expected_ref = (
+        f"refs/heads/{branch}"
+        if remote == "origin"
+        else f"refs/remotes/{remote}/{branch}"
+    )
 
     actual_base = _git("rev-parse", expected_ref, cwd=mirror).stdout.strip()
     if actual_base != proposal["base_sha"]:
-        raise MaterializationError(
-            "Target branch changed since proposal; regenerate against current HEAD."
-        )
+        raise StaleBaseError("The target branch changed after this patch was generated.")
 
     branch = _branch_name(proposal["proposal_id"], proposal["patch_sha256"])
     WORKTREE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -118,11 +205,12 @@ def materialize_and_open_pr(proposal: dict, policy: dict) -> dict:
             patch_path = Path(tmp) / ".arachne-approved.patch"
             patch_path.write_text(patch, encoding="utf-8")
 
-            _git("apply", "--check", "--whitespace=error", str(patch_path), cwd=worktree)
-            _git("apply", "--whitespace=error", str(patch_path), cwd=worktree)
-            _git("diff", "--check", cwd=worktree)
+            _apply_patch_checked(worktree, patch_path)
 
-            changed = _git("diff", "--name-only", cwd=worktree).stdout.splitlines()
+            changed = _git(
+                "diff", "--cached", "--name-only", cwd=worktree
+            ).stdout.splitlines()
+            
             if not changed:
                 raise MaterializationError("Patch makes no changes.")
             if any(
