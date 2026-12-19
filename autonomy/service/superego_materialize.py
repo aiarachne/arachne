@@ -14,15 +14,15 @@ MAX_PATCH_BYTES = 256 * 1024
 
 PATCH_TARGETS = {
     "autonomy": {
-        "base_repository": "aiarache/arachne",
+        "base_repository": "aiarachne/arachne",
         "base_branch": "master",
-        "head_owner": "aiarache",
+        "head_owner": "aiarachne",
         "git_base_remote": "origin",
     },
     "service": {
         "base_repository": "jrising/arachne",
         "base_branch": "master",
-        "head_owner": "aiarache",
+        "head_owner": "aiarachne",
         "git_base_remote": "upstream",
     },
 }
