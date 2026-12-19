@@ -49,10 +49,11 @@ def _safe_git_apply_diagnostic(exc: Exception) -> str:
         return "Patch refers to a file absent from the verified base revision."
     if "already exists in working directory" in text:
         return "Patch attempts to add a path already present in the verified base."
-    return "Patch failed Git applicability validation."
+    return "Patch failed Git applicability validation: " + text
 
 def _apply_patch_checked(worktree: Path, patch_path: Path) -> None:
     try:
+        print("TEST 1")
         _git(
             "apply",
             "--check",
@@ -61,6 +62,7 @@ def _apply_patch_checked(worktree: Path, patch_path: Path) -> None:
             str(patch_path),
             cwd=worktree,
         )
+        print("TEST 2")
         _git(
             "apply",
             "--index",
@@ -68,6 +70,7 @@ def _apply_patch_checked(worktree: Path, patch_path: Path) -> None:
             str(patch_path),
             cwd=worktree,
         )
+        print("TEST 3")
         _git("diff", "--cached", "--check", cwd=worktree)
     except MaterializationError as exc:
         raise InvalidPatchError(_safe_git_apply_diagnostic(exc)) from exc
