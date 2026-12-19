@@ -802,9 +802,11 @@ async def process_patch_proposals(
                     )
                 continue
 
+            print("passed initial review")
             decision = await review_patch_proposal(
                 proposal, internal_llm_call, append_audit
             )
+            print(decision)
             finish_review(proposal["proposal_id"], decision)
         
             if publish_layer3_message is not None:

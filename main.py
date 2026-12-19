@@ -102,7 +102,7 @@ def parse_optional_json_section(text: str, heading: str) -> Any:
     if content is None:
         raise ValueError(f"Final response omitted ## {heading}.")
 
-    if content.strip().lower() in {"none", "none."}:
+    if content.strip(" \t\n-=").lower() in {"none", "none."}:
         return None
 
     blocks = re.findall(r"(?ms)^```json\s*\n(.*?)^```\s*$", content)
@@ -354,32 +354,37 @@ def get_final_response(messages, attempt=1) -> Dict[str, Any]:
         timeout_seconds=150,
     )
 
-    final = parse_final_response(response["text"])
-    if final is not None:
-        if final["patch_intent"] is not None:
-            proposal = get_patch(
-                messages + [{"role": "assistant", "content": response["text"]}],
-                final["patch_intent"],
-            )
-            final["patch_proposal"] = proposal
-        return final
+    try:
+        final = parse_final_response(response["text"])
+        if final is not None:
+            if final["patch_intent"] is not None:
+                proposal = get_patch(
+                    messages + [{"role": "assistant", "content": response["text"]}],
+                    final["patch_intent"],
+                )
+                final["patch_proposal"] = proposal
+            return final
+    except Exception as exc:
+        if attempt > 1:
+            raise exc
 
-    if attempt == 1:
-        return get_final_response(
-            messages + [
-                {"role": "assistant", "content": response["text"]},
-                {
-                    "role": "user",
-                    "content": (
-                        "Please use the required Markdown headings and provide "
-                        "each optional section as `None.` or one JSON fenced block."
-                    ),
-                },
-            ],
-            attempt=2,
-        )
+    if attempt > 1:
+        raise ValueError("LLM returned an invalid final Markdown response.")
+        
+    return get_final_response(
+        messages + [
+            {"role": "assistant", "content": response["text"]},
+            {
+                "role": "user",
+                "content": (
+                    "Please use the required Markdown headings and provide "
+                    "each optional section as `None.` or one JSON fenced block."
+                ),
+            },
+        ],
+        attempt=2,
+    )
 
-    raise ValueError("LLM returned an invalid final Markdown response.")
 
 def decide(repo: Path, task: Dict[str, Any], history: List[Dict[str, Any]]) -> Dict[str, Any]:
     messages = [
