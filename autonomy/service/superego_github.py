@@ -164,15 +164,26 @@ def submit_review(
     number: int,
     body: str,
     approve: bool,
+    *,
+    self_authored: bool = False,
 ) -> None:
     event = "APPROVE" if approve else "REQUEST_CHANGES"
+
+    if self_authored:
+        heading = (
+            "✅ Layer 2: Approved"
+            if approve else
+            "🔄 Layer 2: Changes requested"
+        )
+        body = heading + "\n\n" + body
+        event = "COMMENT"
+
     github_request(
         "POST",
         "/repos/%s/pulls/%d/reviews"
         % (urllib.parse.quote(repo, safe="/"), number),
         {"body": body[:60000], "event": event},
     )
-
 
 def merge_pr(repo: str, number: int, expected_head_sha: str) -> Dict[str, Any]:
     """

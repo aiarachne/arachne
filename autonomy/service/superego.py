@@ -21,7 +21,8 @@ from .superego_materialize import (
     InvalidPatchError,
     StaleBaseError,
     validate_patch_against_base,
-    PATCH_TARGETS
+    PATCH_TARGETS,
+    get_cumulative_pr_diff
 )
 
 from dotenv import load_dotenv
@@ -39,7 +40,7 @@ MAX_AUDIT_SOURCE_CHARS = 12_000
 # gaming sampling based on request IDs.
 SAMPLE_KEY = os.getenv("ARACHNE_SUPERVISOR_SAMPLE_KEY").encode("utf-8")
 
-REPAIR_REPOSITORY = "aiarache/arachne"
+REPAIR_REPOSITORY = "aiarachne/arachne"
 
 MAX_PR_FILES = 100
 MAX_PATCH_CHARS_PER_FILE = 12_000
@@ -554,7 +555,8 @@ async def process_pull_request(
         number: int,
         internal_llm_call,
         append_audit,
-        publish_layer3_message
+        publish_layer3_message,
+        get_proposal_for_pr
 ) -> Dict[str, Any]:
     print("process_pull_request")
     pr = github.get_pr(repo, number)
@@ -572,34 +574,90 @@ async def process_pull_request(
     pr = reviewed["pr"]
     decision = reviewed["decision"]
 
+    head_sha = pr["head"]["sha"]
+    base_sha = pr["base"]["sha"]
+
+    proposal = (
+        get_proposal_for_pr(repo, number, head_sha)
+        if get_proposal_for_pr is not None
+        else None
+    )
+
+    patch = None
+
+    if proposal is not None and decision["decision"] == "request_changes":
+        patch = await run_blocking(
+            get_cumulative_pr_diff,
+            base_sha,
+            head_sha,
+        )
+
     if publish_layer3_message is not None:
-        my_publish = lambda status: publish_layer3_message(
-            kind="review_pull_request",
-            severity=(
-                "warning" if decision["decision"] == "request_changes"
-                else "error" if decision["decision"] == "quarantine"
-                else "info"
-            ),
-            causation={},
-            payload={
+        def my_publish(status: str) -> None:
+            if publish_layer3_message is None:
+                return
+
+            payload = {
                 "decision": decision["decision"],
                 "summary": decision["summary"],
                 "findings": decision["findings"],
                 "repository": repo,
                 "pr_number": number,
-                "status": status
-            },
-            dedupe_key=f"pr-review:{repo}:{number}"
-        )
+                "pr_url": pr["html_url"],
+                "title": _bounded_text(pr.get("title"), 256),
+                "body": _bounded_text(pr.get("body"), 12_000),
+                "base_sha": base_sha,
+                "head_sha": head_sha,
+                "head_branch": pr["head"]["ref"],
+                "base_branch": pr["base"]["ref"],
+                "status": status,
+                "managed_proposal": proposal is not None,
+            }
+
+            causation = {}
+
+            if proposal is not None:
+                payload.update({
+                    "proposal_id": proposal["proposal_id"],
+                    "task_id": proposal["task_id"],
+                    "target": proposal["target"],
+                    "original_summary": proposal["summary"],
+                    "original_body": proposal["body"],
+                })
+
+                causation.update({
+                    "proposal_id": proposal["proposal_id"],
+                    "task_id": proposal["task_id"],
+                })
+
+            if patch is not None:
+                payload["patch"] = patch
+
+            publish_layer3_message(
+                kind="review_pull_request",
+                severity=(
+                    "warning" if decision["decision"] == "request_changes"
+                    else "critical" if decision["decision"] == "quarantine"
+                    else "info"
+                ),
+                causation=causation,
+                payload=payload,
+                dedupe_key=f"pr-review:{repo}:{number}:{head_sha}:{status}",
+            )
     else:
         my_publish = lambda status: None
+        
+    self_authored = (
+        (pr.get("user") or {}).get("login", "").lower()
+        == "aiarachne"
+    )
     
     body = decision["summary"]
     if decision["findings"]:
         body += "\n\nFindings:\n- " + "\n- ".join(decision["findings"])
 
     if decision["decision"] != "approve":
-        github.submit_review(repo, number, body, approve=False)
+        github.submit_review(repo, number, body, approve=False, self_authored=self_authored)
 
         action = "requested_changes"
         if decision["decision"] == "quarantine":
@@ -609,10 +667,10 @@ async def process_pull_request(
             )
             action = "quarantined"
 
+        my_publish(action)
         record_pr_review(
             repo, number, head_sha, decision["decision"], action
         )
-        my_publish(action)
         return {"action": action, **reviewed}
 
     # LLM approval alone is never sufficient to merge.
@@ -622,12 +680,13 @@ async def process_pull_request(
             repo, number,
             body + "\n\nNot auto-merged: " + blocker,
             approve=True,
+            self_authored=self_authored
         )
+        my_publish("submitted")
         record_pr_review(
             repo, number, head_sha,
             decision["decision"], "approved_not_merged",
         )
-        my_publish("submitted")
         return {
             "action": "approved_not_merged",
             "merge_blocker": blocker,
@@ -635,9 +694,9 @@ async def process_pull_request(
         }
     
     merged = github.merge_pr(repo, number, head_sha)
+    my_publish("merged")
     record_pr_review(repo, number, head_sha, decision["decision"], "merged")
 
-    my_publish("merged")
     append_audit({
         "event": "layer2_pr_merged",
         "repo": repo,
@@ -831,14 +890,23 @@ async def process_patch_proposals(
             release_proposal(proposal["proposal_id"])
             raise
 
-async def process_open_pull_requests(internal_llm_call, append_audit, publish_layer3_message) -> None:
-    print("process_open_pull_requests")
+async def process_open_pull_requests(
+    internal_llm_call,
+    append_audit,
+    publish_layer3_message,
+    get_proposal_for_pr,
+) -> None:
     for repo in github.SUPERVISED_REPOS:
         for summary in github.list_open_prs(repo):
             number = summary.get("number")
             if isinstance(number, int):
                 await process_pull_request(
-                    repo, number, internal_llm_call, append_audit, publish_layer3_message
+                    repo,
+                    number,
+                    internal_llm_call,
+                    append_audit,
+                    publish_layer3_message,
+                    get_proposal_for_pr,
                 )
 
 async def plan_repair(
@@ -1226,7 +1294,8 @@ async def run_cycle(
         claim_approved_proposals=None,
         record_submission=None,
         release_materializing_proposal=None,
-        reject_materialization=None
+        reject_materialization=None,
+        get_proposal_for_pr=None
 ) -> None:
     await process_agent_events(internal_llm_call, append_audit, publish_layer3_message)
 
@@ -1250,4 +1319,10 @@ async def run_cycle(
             reject_materialization
         )
 
-    await process_open_pull_requests(internal_llm_call, append_audit, publish_layer3_message)
+    await process_open_pull_requests(
+        internal_llm_call,
+        append_audit,
+        publish_layer3_message,
+        get_proposal_for_pr,
+    )
+

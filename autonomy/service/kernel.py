@@ -361,6 +361,11 @@ def init_db() -> None:
         CREATE INDEX IF NOT EXISTS idx_patch_proposals_pending
         ON patch_proposals(status, received_at)
         """)
+        db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_patch_proposals_pr
+        ON patch_proposals(pr_repository, pr_number, commit_sha)
+        """)
+
 
 @lock
 def append_audit(event: dict) -> None:
@@ -774,7 +779,8 @@ async def run_supervisor_cycle_once() -> None:
             claim_approved_proposals=claim_approved_patch_proposals,
             record_submission=record_patch_submission,
             release_materializing_proposal=release_materializing_patch_proposal,
-            reject_materialization=reject_materialization
+            reject_materialization=reject_materialization,
+            get_proposal_for_pr=get_proposal_for_pr
         )
         publish_dashboard_status()
     except Exception:
@@ -932,8 +938,7 @@ def finish_patch_proposal_review(
             canonical_json(decision),
             proposal_id,
         ))
-
-
+        
 def release_patch_proposal(proposal_id: str) -> None:
     with sqlite3.connect(DB_PATH, isolation_level="IMMEDIATE") as db:
         db.execute("""
@@ -1028,6 +1033,32 @@ def record_patch_submission(proposal_id: str, result: Dict[str, Any]) -> None:
 
         if cursor.rowcount != 1:
             raise RuntimeError("Patch proposal was no longer materializing.")
+
+
+def get_proposal_for_pr(
+    repo: str,
+    pr_number: int,
+    head_sha: str,
+) -> Optional[Dict[str, Any]]:
+    """Find the protected proposal responsible for this exact PR head."""
+    with sqlite3.connect(DB_PATH) as db:
+        db.row_factory = sqlite3.Row
+
+        row = db.execute("""
+            SELECT proposal_id, task_id, target, base_sha,
+                   title, summary, body, patch, patch_sha256,
+                   branch_name, commit_sha, pr_repository,
+                   pr_number, pr_url, materialized_at
+            FROM patch_proposals
+            WHERE pr_repository = ?
+              AND pr_number = ?
+              AND commit_sha = ?
+              AND status = 'submitted'
+            ORDER BY materialized_at DESC
+            LIMIT 1
+        """, (repo, pr_number, head_sha)).fetchone()
+
+    return dict(row) if row is not None else None
 
 
 def release_materializing_patch_proposal(proposal_id: str) -> None:

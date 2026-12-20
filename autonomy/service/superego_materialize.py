@@ -1,6 +1,4 @@
-import base64
-import hashlib
-import os
+import base64, re, hashlib, os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -11,6 +9,7 @@ CONFIG = load_runtime_config()
 MIRROR_ROOT = CONFIG.git_mirror_root
 WORKTREE_ROOT = CONFIG.git_worktree_root
 MAX_PATCH_BYTES = 256 * 1024
+MAX_CUMULATIVE_PATCH_BYTES = 256 * 1024
 
 PATCH_TARGETS = {
     "autonomy": {
@@ -139,6 +138,57 @@ def _branch_name(proposal_id: str, patch_sha256: str) -> str:
     return "autonomy/proposal-%s-%s" % (
         proposal_id[:8], patch_sha256[:12]
     )
+
+def get_cumulative_pr_diff(
+    base_sha: str,
+    head_sha: str,
+) -> str:
+    """Return the cumulative Git diff for a verified PR snapshot."""
+
+    for sha in (base_sha, head_sha):
+        if not isinstance(sha, str) or not re.fullmatch(
+            r"[0-9a-f]{40}", sha
+        ):
+            raise MaterializationError(
+                "Invalid commit SHA for PR diff."
+            )
+
+    mirror = ensure_mirror()
+
+    for sha in (base_sha, head_sha):
+        _git(
+            "cat-file",
+            "-e",
+            f"{sha}^{{commit}}",
+            cwd=mirror,
+        )
+
+    result = _git(
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--full-index",
+        "--binary",
+        f"{base_sha}...{head_sha}",
+        "--",
+        cwd=mirror,
+    )
+
+    patch = result.stdout
+
+    if not patch:
+        raise MaterializationError(
+            "PR contains no cumulative changes."
+        )
+
+    if len(patch.encode("utf-8")) > MAX_CUMULATIVE_PATCH_BYTES:
+        raise MaterializationError(
+            "Cumulative PR diff exceeds protected size limit."
+        )
+
+    return patch
+
 
 def validate_patch_against_base(proposal: dict) -> None:
     policy = PATCH_TARGETS[proposal["target"]]
