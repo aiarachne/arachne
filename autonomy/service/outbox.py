@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-MAX_PAYLOAD_BYTES = 16 * 1024
+MAX_PAYLOAD_BYTES = 1024 * 1024  # 1 MiB
 MAX_KIND_CHARS = 128
 MAX_SEVERITY_CHARS = 32
 MAX_CAUSATION_ID_CHARS = 128

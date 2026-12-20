@@ -1113,7 +1113,8 @@ async def process_approved_patch_proposals(
         record_submission,
         release_materializing_proposal,
         append_audit,
-        publish_layer3_message
+        publish_layer3_message,
+        reject_materialization
 ) -> None:
     print("process_approved_patch_proposals")
     from .superego_materialize import (
@@ -1161,7 +1162,8 @@ async def process_approved_patch_proposals(
                 "findings": [diagnostic],
             }
 
-            reject_materialization(proposal_id, decision)
+            if reject_materialization is not None:
+                reject_materialization(proposal_id, decision)
 
             append_audit({
                 "event": "layer2_patch_materialization_rejected",
@@ -1215,15 +1217,16 @@ async def process_approved_patch_proposals(
             raise
 
 async def run_cycle(
-    internal_llm_call,
-    append_audit,
-    publish_layer3_message=None,
-    claim_patch_proposals=None,
-    finish_patch_proposal_review=None,
-    release_patch_proposal=None,
-    claim_approved_proposals=None,
-    record_submission=None,
-    release_materializing_proposal=None,
+        internal_llm_call,
+        append_audit,
+        publish_layer3_message=None,
+        claim_patch_proposals=None,
+        finish_patch_proposal_review=None,
+        release_patch_proposal=None,
+        claim_approved_proposals=None,
+        record_submission=None,
+        release_materializing_proposal=None,
+        reject_materialization=None
 ) -> None:
     await process_agent_events(internal_llm_call, append_audit, publish_layer3_message)
 
@@ -1243,7 +1246,8 @@ async def run_cycle(
             record_submission,
             release_materializing_proposal,
             append_audit,
-            publish_layer3_message
+            publish_layer3_message,
+            reject_materialization
         )
 
     await process_open_pull_requests(internal_llm_call, append_audit, publish_layer3_message)

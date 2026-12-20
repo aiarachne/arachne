@@ -53,16 +53,6 @@ def _safe_git_apply_diagnostic(exc: Exception) -> str:
 
 def _apply_patch_checked(worktree: Path, patch_path: Path) -> None:
     try:
-        print("TEST 1")
-        _git(
-            "apply",
-            "--check",
-            "--index",
-            "--whitespace=error",
-            str(patch_path),
-            cwd=worktree,
-        )
-        print("TEST 2")
         _git(
             "apply",
             "--index",
@@ -70,10 +60,11 @@ def _apply_patch_checked(worktree: Path, patch_path: Path) -> None:
             str(patch_path),
             cwd=worktree,
         )
-        print("TEST 3")
         _git("diff", "--cached", "--check", cwd=worktree)
     except MaterializationError as exc:
-        raise InvalidPatchError(_safe_git_apply_diagnostic(exc)) from exc
+        raise InvalidPatchError(
+            _safe_git_apply_diagnostic(exc)
+        ) from exc
 
 def _run(args, *, cwd=None, env=None):
     safe_env = {
@@ -223,8 +214,6 @@ def materialize_and_open_pr(proposal: dict, policy: dict) -> dict:
             ):
                 raise MaterializationError("Patch changed a forbidden path.")
 
-            _git("checkout", "-b", branch, cwd=worktree)
-            _git("add", "--all", cwd=worktree)
             _git(
                 "-c", "user.name=Arachne Superego",
                 "-c", "user.email=arachne@users.noreply.github.com",
@@ -233,7 +222,13 @@ def materialize_and_open_pr(proposal: dict, policy: dict) -> dict:
                 cwd=worktree,
             )
             commit_sha = _git("rev-parse", "HEAD", cwd=worktree).stdout.strip()
-            _git("push", "origin", "HEAD:refs/heads/" + branch, cwd=worktree)
+
+            _git(
+                "-c", "remote.origin.mirror=false",
+                "push", "origin",
+                "HEAD:refs/heads/" + branch,
+                cwd=worktree,
+            )
         finally:
             _git("worktree", "remove", "--force", str(worktree), cwd=mirror)
 

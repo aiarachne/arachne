@@ -774,6 +774,7 @@ async def run_supervisor_cycle_once() -> None:
             claim_approved_proposals=claim_approved_patch_proposals,
             record_submission=record_patch_submission,
             release_materializing_proposal=release_materializing_patch_proposal,
+            reject_materialization=reject_materialization
         )
         publish_dashboard_status()
     except Exception:
