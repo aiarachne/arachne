@@ -237,3 +237,20 @@ def search(repo: Path, query: str, path: str = ".") -> dict[str, Any]:
             continue
 
     return {"query": query, "matches": matches, "truncated": False}
+
+
+def codebase_summary(repo: Path) -> dict[str, Any]:
+    """Return a lightweight overview of key codebase modules for rapid identification."""
+    key_targets = ["main.py", "app.py", "autonomy", "tools", "database"]
+    modules = []
+    for item in key_targets:
+        target_path = repo / item
+        if target_path.is_file():
+            modules.append({"path": item, "type": "file"})
+        elif target_path.is_dir():
+            py_files = [
+                str(p.relative_to(repo))
+                for p in sorted(target_path.glob("*.py"))
+                if not p.name.startswith("__")
+            ]
+            modules.append({
