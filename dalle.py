@@ -11,7 +11,7 @@ client = OpenAI()
 
 response = client.images.generate(
   model="gpt-image-2",
-    prompt="""A warewolf version of Santa Claus is handing out eyeballs to little children who are running in fear. Some kids have gotten the presents and the eyeballs have attached to their heads. He's dropping presents off at their houses, where one house looks haunted and dilapidated. As a scene made of legos.""",
+    prompt="""A full-picture of wood grain, as from the top of a wood table cut from burl, showing complex and infinitely intertwined gains, without being visually overwelming. As a photo-realistic picture.""",
   size="1024x1024",
   quality="medium",
   n=1,
