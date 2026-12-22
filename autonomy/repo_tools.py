@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import os, subprocess
+import ast, os, subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 MAX_DIR_ENTRIES = 100
 MAX_READ_LINES = 400
@@ -237,3 +237,45 @@ def search(repo: Path, query: str, path: str = ".") -> dict[str, Any]:
             continue
 
     return {"query": query, "matches": matches, "truncated": False}
+
+
+def build_module_map(repo: Path, max_files: int = 100, max_chars: int = 6000) -> str:
+    """Generate a lightweight AST-based summary of repository Python modules and key entry points."""
+    lines = []
+    files_found = 0
+
+    for path in sorted(repo.rglob("*.py")):
+        try:
+            relative = path.relative_to(repo)
+        except ValueError:
+            continue
+
+        if any(part in SKIP_DIRS or part in DENY_DIRS for part in relative.parts):
+            continue
+        if relative.name in SKIP_FILENAMES or relative.name in DENY_FILENAMES:
+            continue
+        if not path.is_file() or path.is_symlink():
+            continue
+
+        files_found += 1
+        if files_found > max_files:
+            lines.append("... (module map truncated due to file count limit)")
+            break
+
+        rel_str = str(relative)
+        try:
+            source = path.read_text("utf-8", errors="replace")
+            tree = ast.parse(source, filename=rel_str)
+        except Exception:
+            lines.append(f"- **{rel_str}**: (unparseable)")
+            continue
+
+        classes = [node.name for node in tree.body if isinstance(node, ast.ClassDef)]
+        functions = [node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+        docstring = ast.get_docstring(tree)
+        doc_first_line = docstring.splitlines()[0] if docstring else ""
+
+        summary_parts = []
+        if doc_first_line:
+            summary_parts.append(f"_{doc_first_line[:80]}_")
