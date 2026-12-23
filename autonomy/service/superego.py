@@ -673,6 +673,24 @@ async def process_pull_request(
         )
         return {"action": action, **reviewed}
 
+    # The reviewed snapshot may be stale, and GitHub computes `mergeable`
+    # asynchronously. Re-fetch it, but never merge a head that was not reviewed.
+    latest_pr = await run_blocking(
+        github.get_pr_with_mergeability,
+        repo,
+        number,
+    )
+    latest_head_sha = ((latest_pr.get("head") or {}).get("sha"))
+
+    if latest_head_sha != head_sha:
+        my_publish("head_changed_after_review")
+        return {
+            "action": "skipped_head_changed_after_review",
+            **reviewed,
+        }
+
+    pr = latest_pr
+    
     # LLM approval alone is never sufficient to merge.
     blocker = github.eligible_for_auto_merge(pr, repo)
     if blocker is not None:
