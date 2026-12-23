@@ -237,3 +237,35 @@ def search(repo: Path, query: str, path: str = ".") -> dict[str, Any]:
             continue
 
     return {"query": query, "matches": matches, "truncated": False}
+
+
+def build_module_map(repo: Path) -> dict[str, Any]:
+    """Dynamically scan repository structure to produce a compact module mapping."""
+    target = repo.resolve()
+    modules: dict[str, Any] = {}
+    if not target.is_dir():
+        return modules
+
+    for item in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        if item.name in SKIP_DIRS or item.name in SKIP_FILENAMES or item.name.startswith("."):
+            continue
+        if item.is_dir() and not item.is_symlink():
+            sub_files = []
+            for child in sorted(item.rglob("*")):
+                if not child.is_file() or child.is_symlink():
+                    continue
+                try:
+                    rel = child.relative_to(target)
+                except ValueError:
+                    continue
+                if any(part in SKIP_DIRS for part in rel.parts):
+                    continue
+                if child.suffix == ".py" or child.name in INTERESTING_TOP_LEVEL:
+                    sub_files.append(str(rel))
+            if sub_files:
+                modules[item.name] = sub_files[:50]
+        elif item.is_file() and not item.is_symlink():
+            if item.suffix == ".py" or item.name in INTERESTING_TOP_LEVEL:
+                modules[item.name] = str(item.relative_to(target))
+
+    return modules
