@@ -5,8 +5,7 @@ This code is root-owned / foundation-owned.  Layer 3 cannot select a
 repository, branch, or GitHub API endpoint through its socket protocol.
 """
 
-import json
-import os
+import json, time, os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -104,6 +103,24 @@ def get_pr_files(repo: str, number: int) -> List[Dict[str, Any]]:
         % (urllib.parse.quote(repo, safe="/"), number),
     )
 
+def get_pr_with_mergeability(
+    repo: str,
+    number: int,
+    *,
+    attempts: int = 4,
+    delay_seconds: float = 2.0,
+) -> Dict[str, Any]:
+    """Fetch a PR until GitHub resolves its asynchronous mergeability field."""
+    pr = get_pr(repo, number)
+
+    for attempt in range(attempts - 1):
+        if pr.get("mergeable") is not None:
+            return pr
+        time.sleep(delay_seconds)
+        pr = get_pr(repo, number)
+
+    return pr
+
 
 def commit_checks_pass(repo: str, sha: str) -> bool:
     """
@@ -177,8 +194,12 @@ def eligible_for_auto_merge(pr: Dict[str, Any], repo: str) -> Optional[str]:
         return "Head is not owned by the approved fork owner."
 
     if pr.get("mergeable") is not True:
-        return "GitHub does not consider the PR mergeable."
-
+        return (
+            "GitHub has not confirmed this PR as mergeable "
+            f"(mergeable={pr.get('mergeable')!r}, "
+            f"mergeable_state={pr.get('mergeable_state')!r})."
+        )
+    
     sha = head.get("sha")
     if not isinstance(sha, str) or not commit_checks_pass(repo, sha):
         return "Required checks have not passed."
