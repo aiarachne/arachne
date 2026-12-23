@@ -242,6 +242,7 @@ def materialize_and_open_pr(proposal: dict, policy: dict) -> dict:
     branch = _branch_name(proposal["proposal_id"], proposal["patch_sha256"])
     WORKTREE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
 
+    applied_patch_sha256 = None
     with tempfile.TemporaryDirectory(dir=str(WORKTREE_ROOT)) as tmp:
         worktree = Path(tmp) / "repo"
         _git("worktree", "add", "--detach", str(worktree), actual_base, cwd=mirror)
@@ -263,6 +264,16 @@ def materialize_and_open_pr(proposal: dict, policy: dict) -> dict:
                 for name in changed
             ):
                 raise MaterializationError("Patch changed a forbidden path.")
+
+            applied_patch = _git(
+                "diff", "--cached", "--binary", "--full-index",
+                cwd=worktree,
+            ).stdout
+            print(applied_patch)
+
+            applied_patch_sha256 = hashlib.sha256(
+                applied_patch.encode("utf-8")
+            ).hexdigest()
 
             _git(
                 "-c", "user.name=Arachne Superego",
@@ -297,10 +308,17 @@ def materialize_and_open_pr(proposal: dict, policy: dict) -> dict:
         + "Tests: not run by the initial protected materializer.",
     )
 
+    pr_head_sha = ((pr.get("head") or {}).get("sha"))
+    if pr_head_sha != commit_sha:
+        raise MaterializationError(
+            "GitHub PR head does not match the protected materialized commit."
+        )
+
     return {
         "branch_name": branch,
         "commit_sha": commit_sha,
         "pr_repository": policy["base_repository"],
         "pr_number": pr["number"],
         "pr_url": pr["html_url"],
+        "applied_patch_sha256": applied_patch_sha256
     }

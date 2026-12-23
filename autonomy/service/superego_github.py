@@ -34,6 +34,9 @@ SUPERVISED_REPOS = {
 
 TOKEN = os.getenv("SUPEREGO_GITHUB_TOKEN")
 
+HUMAN_MERGE_ONLY_PREFIXES = (
+    "autonomy/service/",
+)
 
 class GitHubError(Exception):
     pass
@@ -127,6 +130,24 @@ def commit_checks_pass(repo: str, sha: str) -> bool:
             return False
     return True
 
+def changes_human_merge_only_paths(repo: str, pr: Dict[str, Any]) -> bool:
+    changed_files = pr.get("changed_files")
+
+    # Fail closed: current API call retrieves at most 100 files.
+    if not isinstance(changed_files, int) or changed_files > 100:
+        return True
+
+    number = pr.get("number")
+    if not isinstance(number, int):
+        return True
+
+    files = get_pr_files(repo, number)
+    return any(
+        isinstance(item.get("filename"), str)
+        and item["filename"].startswith(HUMAN_MERGE_ONLY_PREFIXES)
+        for item in files
+    )
+
 
 def eligible_for_auto_merge(pr: Dict[str, Any], repo: str) -> Optional[str]:
     """
@@ -142,6 +163,12 @@ def eligible_for_auto_merge(pr: Dict[str, Any], repo: str) -> Optional[str]:
     if pr.get("base", {}).get("ref") not in policy["mergeable_base_branches"]:
         return "Base branch is not auto-mergeable."
 
+    if changes_human_merge_only_paths(repo, pr):
+        return (
+            "PR changes autonomy/service/**; "
+            "this protected path requires James's manual merge."
+        )
+    
     head = pr.get("head", {})
     head_repo = (head.get("repo") or {}).get("full_name")
     head_owner = (head.get("user") or {}).get("login")

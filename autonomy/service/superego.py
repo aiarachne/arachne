@@ -736,6 +736,12 @@ def validate_patch_proposal(request: Dict[str, Any]) -> Dict[str, str]:
     if "\x00" in patch:
         raise ValueError("patch contains NUL bytes.")
 
+    if re.search(r"(?m)^index\s+[0-9a-f]+\.\.[0-9a-f]+(?:\s+\d{6})?\s*$", patch):
+        raise ValueError(
+            "Proposal must omit Git index metadata; protected Git validates "
+            "the patch against the actual base."
+        )
+
     target = proposal.get("target")
     if target not in PATCH_TARGETS:
         raise ValueError("Unknown protected patch target.")
