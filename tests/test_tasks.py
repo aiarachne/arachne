@@ -7,11 +7,10 @@ from autonomy import tasks
 
 def empty_task_state(home: Path):
     """Create a deliberately unseeded task state for isolated unit tests."""
-    state = home / "state"
-    state.mkdir(parents=True, exist_ok=True)
+    home.mkdir(parents=True, exist_ok=True)
 
     # Presence of this file tells ensure_state this is not first initialization.
-    (state / "tasks.jsonl").touch()
+    (home / "tasks.jsonl").touch()
     return tasks.ensure_state(home)
 
 
@@ -19,6 +18,7 @@ class TaskTests(unittest.TestCase):
     def test_posttask_waits_for_pretask(self):
         with tempfile.TemporaryDirectory() as directory:
             paths = empty_task_state(Path(directory))
+            tasks.choose_next_task(paths) ## TESTING
 
             pre = tasks.create_task(paths, "Research", "Inspect system.")
             post = tasks.create_task(
@@ -28,6 +28,7 @@ class TaskTests(unittest.TestCase):
                 pretask_ids=[pre["task_id"]],
             )
 
+            print(paths)
             self.assertEqual(
                 tasks.choose_next_task(paths)["task_id"],
                 pre["task_id"],
@@ -57,6 +58,7 @@ class TaskTests(unittest.TestCase):
             tasks.complete(paths, running, "Done.")
 
             queued = tasks.read_jsonl(paths["tasks"])
+            print(queued)
             self.assertEqual(len(queued), 1)
 
             successor = queued[0]

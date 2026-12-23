@@ -14,8 +14,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from providers import CallbackProviders, VisualReview
-from workbench import (
+from .providers import CallbackProviders, VisualReview
+from .workbench import (
     BudgetExceeded,
     Ledger,
     Policy,

@@ -133,10 +133,13 @@ def _eligible(task: Dict[str, Any], completed: set, current: str) -> bool:
 def choose_next_task(paths: Dict[str, Path]) -> Optional[Dict[str, Any]]:
     current = now()
     completed = _completed_ids(paths)
+    print("HERE")
+    print(paths["tasks"])
     candidates = [
         task for task in read_jsonl(paths["tasks"])
         if _eligible(task, completed, current)
     ]
+    print(candidates)
     if not candidates:
         return None
     return sorted(

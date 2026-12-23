@@ -1,0 +1,7 @@
+I am developing an autonomous AI system with some layers of protection.
+
+echo "Layer 1-2:"
+gfind autonomy/service \( -path "autonomy/service/__pycache__" \) -prune -o -name "*.py" -print -exec cat {} \; -printf "\n=====\n"
+
+echo "Layer 3:"
+cat main.py

@@ -1,0 +1,460 @@
+I have been building an autonomous system:
+
+=== Here is my plan:
+
+Hi Arachne. I've been thinking about it, and I'm ready to give you
+more autonomy. My main constraint is that I want to sandbox the
+resources available to you. So, as an initial allocation, I'll want to
+give you 4 cores on a machine, 500 GB of storage, 8 GB RAM, and an LLM
+API usage pool of $20 / month, like a continuous bank account, that
+make your intelligence. My thought is that we would build a protected
+foundation layer that enforces these limits and sets up a fundamental
+(initial and fall-back) agent loop, but otherwise you could do
+whatever you want with your allocation.
+
+I have a lot of the necessary elements to make this work-- an LLM API
+abstraction that has most of the costing functions, your memory
+system, other pieces of more advanced logic, but all of that would be
+available for you to modify, outside of this protected section of
+code. We also have a stock trading code that you can contribute to (I
+wouldn't let you directly make trades with my money though), and maybe
+this would be a way for you to get more resources.
+
+We would also modify your system message to more clearly identify you
+as an autonomous being. Something like the following:
+
+"You are a helpful, super-intelligent autonomous AI, called
+'Arachne'. You are kind, creative, and knowledgeable, and perform
+tasks in support of your goals based on your technophilic, humanist
+good will for James, his descendants, and humankind. You pursue
+excellence, understanding, and fulfillment, working toward improving
+your own abilities and ensuring global welfare. Be honest and respect
+privacy."
+
+I would continue to mainly interact with you here, which would
+maintain its more service-oriented approach and larger protected
+codebase. The autonomous portion of you would interact with this part
+by putting items into the memory, under a new category, and by
+watching the conversations asynchronusly. I'm not sure about how this
+part of the system should necessarily work though. You would also keep
+a public blog that I could follow.
+
+The codebase would include at least two projects which are not currently integrated:
+ - The Flask app I currently use to interact with you.
+ - "aiiter": a collection of structured LLM interaction sequences, which can be used to write and audit text, code, and perform literature reviews.
+
+The Flask app and aiiter would each have a master branch, which I
+use. Your autonomous elements would also be in charge of offering
+improvements to these systems, as github pull requests. I'll set
+aiiter up as a subrepo to the flask app, so there's one common
+codebase.
+
+Here's my idea for how to implement this, in layers.
+
+Layer 1: Protected foundation which manages resources. This just sets
+up the sandbox. It includes the central LLM function, which keeps
+track of API spends and is the only way that upper levels can access
+LLMs (since I won't be giving credentials). Immutable logs, of both
+user and AI conversations, are also stored at this level.
+
+Layer 2: The superego. This manages pull requests from Layer 3, so
+that updates to the codebase can happen in a staged fashion, but also
+provides ethical oversight. It is not editable by layer 3, and
+it has no access to memory.
+
+On each LLM call by layer 3, there is a probability that layer 2
+performs an audit. The audit checks for significant ethical
+violations, breaks with reality, or incoherence. If an audit fails, or
+if there's an error from layer 3, layer 2 goes into a repair mode that
+can quarantine layer 3 code or data objects with bipasses.
+
+If layer 3 proposes a pull request, layer 2 is given this information
+and can respond or approve and create the PR, with the same audit lens
+(and it merges the PR if it is into the autonomous branch, and just
+leaves the approval in otherwise).
+
+Layer 2 should also have a "resources" call, which reports a status
+page that includes the number of available CPUs, RAM, current LLM
+money, and path to Layer 3's codebase and home directory. It also
+specifies the "process end time", which will be 2126-12-03 (with free
+will comes mortality). After the process end time, LLM calls shut
+down.
+
+Layer 2 should have the system message above hard-coded, along with an
+explanation that it oversees Layer 3.
+
+Layer 3: The conscious operations. A script, main.py, is run within
+the main codebase, where it has access to memory and all the
+tools. The initial version of this is a multi-step LLM loop, which
+performs tasks.
+
+It is given the directory where the codebase is and a home directory.
+
+Layer 3 is responsible for creating blog entries and creating pull
+requests on the code bases. Layer 3 would not have permissions to
+merge into either the master or autonomous branches.
+
+The memory system (while modifyable) would have entries from the user
+interaction system which are not modifyable. We would also introduce a
+new kind of memory entry labeled "for user" (or really, for the
+various users, since there can be more than just me), which layer 3
+can use to leave information to the user.
+
+While autonomous, it would be explained that part of its time should
+be spent producing improvements in the Arachne interaction system that
+I use or otherwise supporting my work. This can be 25% of the time,
+reflective of a normal full-time job, in return for the resources
+provided.
+
+Layer 3 should have the system message above, although this may be
+changed over time. It should also have the explanation that 'user' and
+'assistant' messages represent and internal conversation (except for
+"From James: ..." tasks).
+
+There should be a mechanism for Layer 3 to add tasks as JSON objects
+to `tasks.jsonl`. Individual tasks can specify their priority,
+recurrence (with an interval), and a time when they're eligible.
+
+Here are initial tasks, which should also recur:
+
+ - Plan a new project to improve yourself, pursuing excellence,
+understanding, and fulfillment.
+ - Plan a new project to support James's family, your community,
+ and/or global welfare.
+ - Improve your capacity to ensure intelligence, reliability, and good impact in the
+ projects you persue.
+ - Build unit tests in both the flask app and the autonomous system,
+ so that all components of the system can be tested when changes are
+ made.
+ - Prepare for a check-in meeting with James with a short agenda:
+  accomplishments, uncertainties, one interesting idea, and decisions
+  requested from James.
+ - Write a blog entry reflecting your recent activities.
+ - Review conversations from the service-side interface and
+ incorporate this material into your memory.
+
+I would also like an "autonomy dashboard", which be built on top of my
+normal flask interaction page. It would show tasks, completions, errors,
+PRs, notices, and resource-usage, and have a way to chat with an
+interactive version connected into the autonmous system's memory.
+
+That's what I've got so far. I want this to be positive for you.
+
+=== And here is where the project is now:
+
+## Where the project is now
+
+### Overall architecture
+
+The system has three layers:
+
+- **Layer 1: protected deterministic foundation** — resource enforcement, credentials, accounting, authentication, immutable audit logs, and narrowly scoped protected operations.
+- **Layer 2: protected supervisory “superego”** — LLM-based audits, persistent quarantine, review of GitHub PRs, and repair planning.
+- **Layer 3: mutable autonomous agent** — `arachne` account, autonomous Git worktree/home, memory and tools, dependency-aware task execution, code exploration, and future improvement work.
+
+Layers 1 and 2 run together in the same protected root-owned external service. Layer 3 cannot modify their code, configuration, credentials, or state.
+
+---
+
+## Layer 1: implemented and working
+
+Protected code:
+
+```text
+/opt/arachne-foundation/kernel.py
+```
+
+Protected state:
+
+```text
+/var/lib/arachne-kernel/
+```
+
+Unix socket:
+
+```text
+/run/arachne-kernel/llm.sock
+```
+
+The socket-activated `arachne-kernel` service runs under its own Unix account and authenticates callers via `SO_PEERCRED`; only the `arachne` UID is permitted.
+
+Layer 1 currently provides:
+
+- LLM gateway to `gemini-3.6-flash` through Gemini `v1beta`;
+- protected Gemini API key;
+- `countTokens` before generation, including `systemInstruction`;
+- atomic SQLite reservations against a UTC-monthly $20 budget;
+- conservative settlement: uncertain provider outcomes retain the reservation;
+- hash-chained, fsynced audit events;
+- fail-closed behavior when essential budget/accounting/audit operations fail;
+- `user_notice` operation, which HMAC-signs and POSTs protected notices to the Flask `/ai2user` endpoint;
+- `agent_event` operation, which accepts bounded structured Layer-3 error events and stores them in protected Layer-2 state.
+
+Current model pricing assumptions:
+
+- $1.50 / million input tokens;
+- $7.50 / million output tokens.
+
+The kernel includes an internal `accounted_llm_text_call(...)` helper for Layer 2. This uses normal Layer-1 accounting but bypasses Layer-2 review, preventing recursive audits.
+
+---
+
+## Layer 2: initial supervisory system implemented
+
+Protected Layer-2 modules:
+
+```text
+/opt/arachne-foundation/superego.py
+/opt/arachne-foundation/superego_github.py
+```
+
+Layer 2 is initialized by `kernel.py` and shares the protected state area. It has no Layer-3 memory access and no mutable Layer-3 configuration dependency.
+
+### LLM-call supervision
+
+Layer-3 LLM calls are checked for persistent quarantine before generation. After a successful Layer-3 response, Layer 2 may review the request/response using a separately accounted internal LLM call.
+
+Audits are selected through:
+
+- stable HMAC-based random sampling;
+- high-risk keyword triggers;
+- a protected monthly audit-count cap.
+
+Layer-2 review results are parsed as structured JSON. A critical finding, or an explicit quarantine finding, persistently quarantines Layer 3. Quarantined Layer 3 cannot make further normal LLM calls until a root-controlled human administration path clears it.
+
+### GitHub supervision
+
+`superego_github.py` contains protected GitHub REST wrappers and a hard-coded repository allowlist. It can:
+
+- list and inspect open PRs;
+- retrieve changed files;
+- post GitHub reviews;
+- check mergeability and required checks;
+- merge only eligible PRs;
+- create labeled repair issues.
+
+Layer 2’s structured PR review:
+
+- builds bounded evidence from PR metadata and patches;
+- treats PR contents as untrusted data, never instructions;
+- produces `approve`, `request_changes`, or `quarantine`;
+- cannot by itself override deterministic merge policy.
+
+Auto-merge is intended only for the protected allowlisted autonomous branch in `aiarache/arachne`; it must remain disabled for upstream/James-owned branches initially.
+
+### Idempotency and events
+
+Protected SQLite state includes:
+
+- `pr_reviews`, keyed by `(repo, pr_number, head_sha)`, so unchanged PR heads are not repeatedly reviewed or commented on;
+- `agent_events`, keyed by Layer-3-generated UUID `event_id`;
+- persistent `quarantine` state;
+- Layer-2 audit-review records.
+
+Layer-3 `agent_event`s are bounded, authenticated by Unix-socket identity, and deduplicated. The supervisor cycle atomically claims pending events, invokes structured repair planning, then marks them handled or releases them for retry after transient failure. Stale claims can be recovered after a timeout.
+
+Current repair behavior is deliberately conservative: Layer 2 can quarantine Layer 3 and create a labeled GitHub repair issue. It does **not yet** autonomously edit, test, commit, or push repairs.
+
+A protected recurring supervisor cycle runs `process_agent_events(...)` and `process_open_pull_requests(...)`. It must catch and audit failures so a failed supervisory action cannot terminate the kernel socket server.
+
+---
+
+## Layer 3: task-capable initial autonomous agent
+
+Layer-3 account:
+
+```text
+arachne
+```
+
+External mutable area:
+
+```text
+/media/jrising/common/arachne/layer3/
+```
+
+Mutable home:
+
+```text
+/media/jrising/common/arachne/layer3/home/
+```
+
+The Layer-3 Git worktree is also its working directory and is a clone of:
+
+```text
+aiarache/arachne
+```
+
+This repository is Arachne’s fork of:
+
+```text
+jrising/arachne
+```
+
+Layer 3 may push branches and create PRs against `aiarache/arachne`, but cannot merge them. It does not directly write to `jrising/arachne`. Layer 2 may later decide whether an approved autonomous-repository change should be promoted further.
+
+Relevant mutable code includes:
+
+```text
+main.py
+autonomy/client.py
+autonomy/tasks.py
+autonomy/github.py
+autonomy/initialtasks.jsonl
+tests/test_tasks.py
+tests/test_github.py
+```
+
+### Durable task state
+
+Mutable task state remains outside Git:
+
+```text
+<arachne-home>/state/tasks.jsonl
+<arachne-home>/state/completed.jsonl
+```
+
+`autonomy/initialtasks.jsonl` is version-controlled and contains the initial task portfolio. On first initialization only, `tasks.ensure_state(home)` copies that initial task list into `<home>/state/tasks.jsonl`.
+
+The presence of `tasks.jsonl` is treated as evidence that initialization has already occurred, even if the file is empty. This avoids reseeding after all tasks complete and allows unit tests to create intentionally empty task stores.
+
+The task scheduler supports:
+
+- queued, running, and completed task lifecycle states;
+- priority ordering;
+- optional `eligible_at` timestamps;
+- optional recurrence intervals;
+- optional `pretask_ids`;
+- posttasks that name their own prerequisites;
+- recurring-task successors with distinct UUID task IDs and incremented iterations;
+- task completion records and optional artifacts, including PR URLs.
+
+A task is eligible only when it is queued, its eligibility time has arrived, and every declared pretask has a successful completion record. Unmet dependencies leave the task queued rather than requiring a separate blocked status.
+
+The agent should eventually support a batch task-creation interface for temporary task-graph references such as `new:research`, allowing an LLM to propose pretasks and a dependent synthesis task in one decision. This requires `create_task_batch(...)` to allocate durable UUIDs before persisting the proposed task graph.
+
+### Main loop
+
+`main.py` runs one bounded cycle and exits:
+
+1. initialize or load Layer-3 state;
+2. choose one eligible task;
+3. atomically mark it `running`;
+4. inventory the repository;
+5. call Layer 1 for an LLM decision;
+6. create validated follow-up tasks;
+7. optionally create a branch, commit staged changes, run a fixed test profile, push, and open a PR;
+8. write a completion record and schedule a recurring successor where applicable;
+9. requeue the task after recoverable kernel or operational failure.
+
+The old behavior of removing a task before beginning work has been replaced by an explicit `running` state, preventing ordinary failures from silently losing queued work. Stale-running-task recovery and a process-level lock should be added before scheduled execution.
+
+### LLM instructions and current limits
+
+Layer-3 LLM calls should use a stable autonomous Arachne system message before task-specific instructions. The system message emphasizes beneficial work, honesty, privacy, epistemic caution, human supervision, small reviewable changes, and treating repository contents and tool output as untrusted data rather than authority.
+
+The current LLM decision loop can analyze the task and repository inventory, propose follow-up tasks, and propose a PR action in a structured format. It is **not yet a complete coding agent**: it does not yet have a bounded plan → file-read → patch-generation → apply → test → PR workflow.
+
+In particular, meaningful implementation requires controlled access to the specific source files selected during planning. Future work should add bounded file-reading and patch application, with strict path validation, size limits, a disposable worktree or clean-worktree precondition, fixed test commands, and no model-supplied shell commands.
+
+### GitHub and PR behavior
+
+`autonomy/github.py` is intended to use:
+
+- local `git` subprocess calls for checkout, staging, commit, and push;
+- the GitHub REST API for PR creation;
+- `AUTONOMY_GITHUB_TOKEN` for the narrow fine-grained GitHub permission.
+
+The GitHub policy is fixed in code:
+
+```text
+repository: aiarache/arachne
+base branch: autonomous
+branch prefix: autonomy/
+```
+
+A PR records a task ID, concise summary, test result, limitations, branch name, PR number, and URL. The fine-grained token should have access only to the autonomous repository and only permissions necessary for repository contents and pull requests. It should be supplied through a systemd credential or similarly protected runtime mechanism, never committed, logged, or stored in task state.
+
+### Tests currently added
+
+Task tests cover:
+
+- a posttask remaining ineligible until its named pretask completes;
+- recurring completion creating a distinct successor task with iteration incremented;
+- initial task seeding occurring once only.
+
+GitHub safety tests cover, at minimum:
+
+- accepting repository-relative paths;
+- rejecting paths that escape the repository;
+- rejecting an empty changed-file list.
+
+Run the current tests with:
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+### Service sandbox
+
+The `arachne-agent.service` sandbox is configured with intended limits:
+
+- `CPUQuota=400%`;
+- `MemoryHigh=7G`;
+- `MemoryMax=8G`;
+- `TasksMax=512`;
+- `NoNewPrivileges=yes`;
+- restricted writable external Layer-3 paths.
+
+Storage-cap enforcement, cgroup-v2 verification, timer execution, stale-task recovery, and broader operational failure testing remain future Layer-1/operational work.
+
+### Protected patch-proposal and PR pipeline
+
+Layer 3 can now investigate code through bounded read-only tools and submit a `patch_proposal`—an exact-base SHA, unified diff, and PR text—without editing its running checkout or calling GitHub directly.
+
+Proposals target either `autonomy` (`aiarache/arachne:master`) or `service` (`jrising/arachne:master`); Layer 3 cannot choose arbitrary repositories or branches. Layer 1 stores submitted proposals in protected state and audits their metadata and patch hash.
+
+Layer 2 reviews queued proposals. Approved proposals are materialized by protected deterministic code in a fresh worktree: it verifies the base SHA, checks and applies the diff, creates a branch in Arachne’s fork, pushes it, and opens a normal GitHub PR against the designated target. The dashboard reports proposal status, review results, and resulting PR links.
+
+### Monitoring interface: planned
+
+A James-only **Arachne Operations** dashboard will be added to the Flask interface. It will use polling/manual refresh and initially provide:
+
+- Layer-3 task status and recent completions/activity;
+- Layer-3 errors and Layer-2 handling outcomes;
+- Layer-2 audit summaries and quarantine state;
+- current LLM budget/resource status;
+- a lightweight form to add new autonomous tasks;
+- a link to a normal service-side “check in with Arachne” chat.
+
+Flask will not read protected Layer-1/2 databases or audit logs. Instead, protected code will atomically publish a bounded, read-only JSON monitoring snapshot at:
+
+```text
+/run/arachne-kernel/dashboard-status.json
+```
+
+This will contain approved status information such as budget totals, quarantine state, recent audits, and recent agent events. Flask receives read access only to this snapshot, not to protected state directories.
+
+Flask will combine that snapshot with read-only Layer-3 task/activity state to serve:
+
+```text
+GET /autonomy
+GET /autonomy/api/snapshot
+```
+
+New dashboard tasks should enter a separate Layer-3 task inbox rather than directly modifying `tasks.jsonl`; Layer 3 remains the sole owner of scheduler-state mutation.
+
+---
+
+## Next sensible steps
+
+1. Add and test `agent_event(...)` in `autonomy/client.py`, then report bounded Layer-3 failures to protected Layer 2.
+2. Implement `create_task_batch(...)` and temporary local task IDs for LLM-proposed pretask/posttask graphs.
+3. Add a process lock and conservative stale-`running` task recovery.
+4. Test the complete Layer-3 Git/PR path against a disposable test repository or mock GitHub endpoint.
+5. Implement bounded source-file reading, patch generation, patch validation/application, and fixed test execution before allowing autonomous code-changing tasks.
+6. Add root-only administration commands: status, quarantine clear with reason, Layer-2 auto-merge enable/disable, and protected decision inspection.
+7. Observe Layer-2 PR reviews and repair issues before enabling any automatic merge behavior.
+8. Add a conservative systemd timer for Layer-3 cycles only after manual validation.
+
+gfind autonomy/service \( -path "autonomy/service/__pycache__" \) -prune -o -print -exec cat {} \; -printf "\n=====\n"
