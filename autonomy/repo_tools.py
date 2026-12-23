@@ -239,6 +239,20 @@ def search(repo: Path, query: str, path: str = ".") -> dict[str, Any]:
     return {"query": query, "matches": matches, "truncated": False}
 
 
+def _extract_docstring(path: Path) -> str:
+    import ast
+    try:
+        if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+            return ""
+        tree = ast.parse(path.read_text("utf-8", errors="replace"))
+        doc = ast.get_docstring(tree)
+        if doc:
+            return doc.split("\n")[0].strip()[:120]
+    except Exception:
+        pass
+    return ""
+
+
 def build_module_map(repo: Path) -> dict[str, Any]:
     """Dynamically scan repository structure to produce a compact module mapping."""
     target = repo.resolve()
@@ -263,9 +277,18 @@ def build_module_map(repo: Path) -> dict[str, Any]:
                 if child.suffix == ".py" or child.name in INTERESTING_TOP_LEVEL:
                     sub_files.append(str(rel))
             if sub_files:
-                modules[item.name] = sub_files[:50]
+                doc = _extract_docstring(item / "__init__.py")
+                if doc:
+                    modules[item.name] = {"description": doc, "files": sub_files[:50]}
+                else:
+                    modules[item.name] = sub_files[:50]
         elif item.is_file() and not item.is_symlink():
             if item.suffix == ".py" or item.name in INTERESTING_TOP_LEVEL:
-                modules[item.name] = str(item.relative_to(target))
+                rel_str = str(item.relative_to(target))
+                doc = _extract_docstring(item)
+                if doc:
+                    modules[item.name] = {"description": doc, "path": rel_str}
+                else:
+                    modules[item.name] = rel_str
 
     return modules
