@@ -7,5 +7,6 @@
     "dashboard_status": "autonomy-state/dashboard-status.json",
     "git_mirror_root": "autonomy-state/kernel/git-mirrors",
     "git_worktree_root": "autonomy-state/kernel/worktrees",
-    "socket_path": "autonomy-state/kernel/llm.sock"
+    "socket_path": "autonomy-state/kernel/llm.sock",
+    "layer3_entrypoint": "main.py"
 }

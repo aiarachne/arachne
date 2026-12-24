@@ -565,8 +565,41 @@ async def process_pull_request(
     if not isinstance(head_sha, str) or not head_sha:
         return {"action": "skipped_invalid_head"}
 
-    if pr_head_was_reviewed(repo, number, head_sha):
-        return {"action": "skipped_already_reviewed"}
+    prior = get_pr_review(repo, number, head_sha)
+
+    if prior is not None:
+        # Only retry an exact, previously approved snapshot. Never reconsider
+        # request-changes/quarantined PRs without a new commit.
+        if (
+                prior["decision"] != "approve"
+                or prior["action"] != "approved_not_merged"
+        ):
+            return {"action": "skipped_already_reviewed"}
+
+        # Fresh API state: checks and GitHub's mergeability calculation may now
+        # have completed, but the reviewed commit must remain identical.
+        pr = github.get_pr_with_mergeability(repo, number)
+        if ((pr.get("head") or {}).get("sha")) != head_sha:
+            return {"action": "skipped_head_changed_after_review"}
+
+        blocker = github.eligible_for_auto_merge(pr, repo)
+        if blocker is not None:
+            return {
+                "action": "awaiting_merge_requirements",
+                "merge_blocker": blocker,
+            }
+
+        merged = github.merge_pr(repo, number, head_sha)
+        update_pr_review_action(repo, number, head_sha, "merged")
+
+        append_audit({
+            "event": "layer2_pr_merged_after_waiting",
+            "repo": repo,
+            "pr_number": number,
+            "head_sha": head_sha,
+            "merge_sha": merged.get("sha"),
+        })
+        return {"action": "merged", "merge_result": merged}
     
     reviewed = await review_pull_request(
         repo, number, internal_llm_call, append_audit
@@ -1010,6 +1043,35 @@ async def plan_repair(
         "issue_number": plan.get("issue_number"),
     })
     return plan
+
+def get_pr_review(
+    repo: str,
+    pr_number: int,
+    head_sha: str,
+) -> Optional[Dict[str, str]]:
+    with sqlite3.connect(DB_PATH) as db:
+        row = db.execute("""
+            SELECT decision, action
+            FROM pr_reviews
+            WHERE repo = ? AND pr_number = ? AND head_sha = ?
+        """, (repo, pr_number, head_sha)).fetchone()
+
+    if row is None:
+        return None
+    return {"decision": row[0], "action": row[1]}
+
+def update_pr_review_action(
+    repo: str,
+    pr_number: int,
+    head_sha: str,
+    action: str,
+) -> None:
+    with sqlite3.connect(DB_PATH, isolation_level="IMMEDIATE") as db:
+        db.execute("""
+            UPDATE pr_reviews
+            SET action = ?, reviewed_at = ?
+            WHERE repo = ? AND pr_number = ? AND head_sha = ?
+        """, (action, utc_now(), repo, pr_number, head_sha))
 
 def pr_head_was_reviewed(repo: str, pr_number: int, head_sha: str) -> bool:
     with sqlite3.connect(DB_PATH) as db:

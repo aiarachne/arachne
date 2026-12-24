@@ -21,7 +21,8 @@ class RuntimeConfig:
     git_mirror_root: Path
     git_worktree_root: Path
     socket_path: Path | None
-
+    layer3_runtime_repo: Path
+    layer3_entrypoint: Path
 
 def _path(root: Path, value: str) -> Path:
     path = Path(value).expanduser()
@@ -46,7 +47,8 @@ def load_runtime_config() -> RuntimeConfig:
 
     values = json.loads(config_path.read_text(encoding="utf-8"))
     repo_root = _path(module_root, values["repo_root"])
-
+    layer3_runtime_repo = _path(repo_root, values["layer3_runtime_repo"])
+    
     return RuntimeConfig(
         mode=mode,
         repo_root=repo_root,
@@ -60,5 +62,10 @@ def load_runtime_config() -> RuntimeConfig:
         socket_path=(
             _path(repo_root, values["socket_path"])
             if values.get("socket_path") else None
+        ),
+        layer3_runtime_repo=layer3_runtime_repo,
+        layer3_entrypoint=_path(
+            layer3_runtime_repo,
+            values.get("layer3_entrypoint", "main.py"),
         ),
     )

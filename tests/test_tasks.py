@@ -28,7 +28,6 @@ class TaskTests(unittest.TestCase):
                 pretask_ids=[pre["task_id"]],
             )
 
-            print(paths)
             self.assertEqual(
                 tasks.choose_next_task(paths)["task_id"],
                 pre["task_id"],
@@ -58,7 +57,6 @@ class TaskTests(unittest.TestCase):
             tasks.complete(paths, running, "Done.")
 
             queued = tasks.read_jsonl(paths["tasks"])
-            print(queued)
             self.assertEqual(len(queued), 1)
 
             successor = queued[0]

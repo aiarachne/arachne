@@ -32,6 +32,8 @@ import logging
 import traceback
 import functools
 import hmac
+import subprocess
+import grp
 from filelock import FileLock, Timeout
 from datetime import datetime, timezone, date
 from pathlib import Path
@@ -63,7 +65,6 @@ MAX_PATCH_PROPOSALS_PER_CYCLE = 3
 MAX_MATERIALIZATIONS_PER_CYCLE = 2
 PROCESS_END_TIME = "2126-12-03"
 
-
 if CONFIG.mode == "production":
     ARACHNE_UID = pwd.getpwnam("arachne").pw_uid
 else:
@@ -84,6 +85,10 @@ MAX_NOTICE_BYTES = 16 * 1024
 
 STATUS_MAX_EVENTS = 30
 
+LAYER3_RUNTIME_REPO = CONFIG.repo_root
+LAYER3_ENTRYPOINT = CONFIG.layer3_entrypoint
+layer3_lock = FileLock(STATE_DIR / "layer3-runtime.lock")
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
@@ -96,6 +101,99 @@ _runtime_init_lock = asyncio.Lock()
 
 class Denied(Exception):
     """A safe, expected request denial."""
+
+def _run_protected(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess:
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(CONFIG.layer3_home),
+        "GIT_TERMINAL_PROMPT": "0",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    return subprocess.run(
+        args,
+        cwd=str(cwd),
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=120,
+        check=True,
+    )
+
+
+@layer3_lock
+def sync_layer3_runtime() -> str:
+    """Fast-forward the protected runtime checkout to approved origin/master."""
+    if not LAYER3_RUNTIME_REPO.is_dir():
+        raise RuntimeError("Layer-3 runtime checkout does not exist.")
+
+    _run_protected(
+        ["git", "-c", "protocol.file.allow=never", "fetch",
+         "--prune", "origin", "master"],
+        cwd=LAYER3_RUNTIME_REPO,
+    )
+    _run_protected(
+        ["git", "reset", "--hard", "refs/remotes/origin/master"],
+        cwd=LAYER3_RUNTIME_REPO,
+    )
+
+    sha = _run_protected(
+        ["git", "rev-parse", "HEAD"], cwd=LAYER3_RUNTIME_REPO
+    ).stdout.strip()
+
+    append_audit({
+        "event": "layer3_runtime_synced",
+        "commit_sha": sha,
+    })
+    return sha
+
+def run_layer3_once() -> None:
+    if CONFIG.mode != "production":
+        return
+
+    arachne = pwd.getpwnam("arachne")
+
+    def drop_privileges() -> None:
+        os.setgid(arachne.pw_gid)
+        os.setuid(arachne.pw_uid)
+
+    result = subprocess.run(
+        [sys.executable, str(LAYER3_ENTRYPOINT)],
+        cwd=str(LAYER3_RUNTIME_REPO),
+        env={
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(CONFIG.layer3_home),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "ARACHNE_MODE": "production",
+        },
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=14 * 60,
+        preexec_fn=drop_privileges,
+    )
+
+    append_audit({
+        "event": "layer3_run_completed",
+        "returncode": result.returncode,
+        "stdout_sha256": hashlib.sha256(
+            result.stdout.encode("utf-8")
+        ).hexdigest(),
+        "stderr_sha256": hashlib.sha256(
+            result.stderr.encode("utf-8")
+        ).hexdigest(),
+    })
+    
+async def layer3_loop() -> None:
+    while True:
+        try:
+            await run_blocking(sync_layer3_runtime)
+            await run_blocking(run_layer3_once)
+        except Exception:
+            LOG.exception("Layer-3 deploy/run cycle failed")
+            append_audit({"event": "layer3_run_failure"})
+        await asyncio.sleep(60)
+
 
 async def initialize_runtime() -> None:
     """Initialize persistent state without requiring systemd socket activation."""
@@ -797,7 +895,7 @@ async def supervisor_loop():
             await run_supervisor_cycle_once()
         except Exception:
             pass  # already logged/audited above
-        await asyncio.sleep(60 * 60)
+        await asyncio.sleep(60)
 
 async def handle_agent_event(request: dict) -> dict:
     try:
@@ -1271,6 +1369,13 @@ async def main() -> None:
         name="arachne-layer2-supervisor",
     )
 
+    layer3_task = None
+    if CONFIG.mode == "production":
+        layer3_task = asyncio.create_task(
+            layer3_loop(),
+            name="arachne-layer3-runner",
+        )
+
     try:
         if int(os.environ.get("LISTEN_FDS", "0")) != 1:
             raise RuntimeError(
@@ -1288,6 +1393,11 @@ async def main() -> None:
         supervisor_task.cancel()
         try:
             await supervisor_task
+        except asyncio.CancelledError:
+            pass
+        layer3_task.cancel()
+        try:
+            await layer3_task
         except asyncio.CancelledError:
             pass
 
