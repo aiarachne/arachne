@@ -11,7 +11,6 @@ import socket
 import uuid
 from typing import Any, Dict, List, Optional
 from dotenv import load_dotenv
-from .service import kernel
 
 load_dotenv()
 
@@ -76,6 +75,7 @@ def _kernel_request(
 
     if os.getenv('GOOGLE_API_KEY'):
         ## This is a local test. Use the internal kernel
+        from .service import kernel
         response = kernel.local_kernel_call_sync(payload, run_supervisor_after=(payload["operation"] == "get_supervisor_messages"))
     else:
         encoded = (
