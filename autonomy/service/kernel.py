@@ -86,7 +86,6 @@ MAX_NOTICE_BYTES = 16 * 1024
 STATUS_MAX_EVENTS = 30
 
 LAYER3_RUNTIME_REPO = CONFIG.repo_root
-LAYER3_ENTRYPOINT = CONFIG.layer3_entrypoint
 layer3_lock = FileLock(STATE_DIR / "layer3-runtime.lock")
 
 logging.basicConfig(
@@ -147,50 +146,12 @@ def sync_layer3_runtime() -> str:
     })
     return sha
 
-def run_layer3_once() -> None:
-    if CONFIG.mode != "production":
-        return
-
-    arachne = pwd.getpwnam("arachne")
-
-    def drop_privileges() -> None:
-        os.setgid(arachne.pw_gid)
-        os.setuid(arachne.pw_uid)
-
-    result = subprocess.run(
-        [CONFIG.venv_python_path, str(LAYER3_ENTRYPOINT)],
-        cwd=str(LAYER3_RUNTIME_REPO),
-        env={
-            "PATH": "/usr/bin:/bin",
-            "HOME": str(CONFIG.layer3_home),
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "ARACHNE_MODE": "production",
-        },
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=14 * 60,
-        preexec_fn=drop_privileges,
-    )
-
-    append_audit({
-        "event": "layer3_run_completed",
-        "returncode": result.returncode,
-        "stdout_sha256": hashlib.sha256(
-            result.stdout.encode("utf-8")
-        ).hexdigest(),
-        "stderr_sha256": hashlib.sha256(
-            result.stderr.encode("utf-8")
-        ).hexdigest(),
-    })
-    
 async def layer3_loop() -> None:
     while True:
         try:
             await run_blocking(sync_layer3_runtime)
-            await run_blocking(run_layer3_once)
         except Exception:
-            LOG.exception("Layer-3 deploy/run cycle failed")
+            LOG.exception("Layer-3 deploy failed")
             append_audit({"event": "layer3_run_failure"})
         await asyncio.sleep(60)
 
