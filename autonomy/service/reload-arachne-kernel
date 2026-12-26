@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SRC=/media/jrising/common/arachne/layer3/home/arachne/autonomy/service
-DST=/opt/arachne-foundation
+DST=/opt/arachne-foundation/autonomy/service
 
 echo "Checking Python source..."
 python3 -m compileall -q "$SRC"
