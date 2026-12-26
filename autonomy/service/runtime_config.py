@@ -1,4 +1,4 @@
-|"""Protected deployment configuration.
+"""Protected deployment configuration.
 
 Production config is root-owned. Local config is explicitly development-only.
 """
