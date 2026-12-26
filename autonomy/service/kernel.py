@@ -101,7 +101,7 @@ _runtime_init_lock = asyncio.Lock()
 class Denied(Exception):
     """A safe, expected request denial."""
 
-def _run_protected(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess:
+def _run_protected(args: List[str], *, cwd: Path) -> subprocess.CompletedProcess:
     env = {
         "PATH": "/usr/bin:/bin",
         "HOME": str(CONFIG.layer3_home),
