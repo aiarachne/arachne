@@ -119,32 +119,31 @@ def _run_protected(args: List[str], *, cwd: Path) -> subprocess.CompletedProcess
         check=True,
     )
 
-
-@layer3_lock
 def sync_layer3_runtime() -> str:
     """Fast-forward the protected runtime checkout to approved origin/master."""
-    if not LAYER3_RUNTIME_REPO.is_dir():
-        raise RuntimeError("Layer-3 runtime checkout does not exist.")
+    with layer3_lock:
+        if not LAYER3_RUNTIME_REPO.is_dir():
+            raise RuntimeError("Layer-3 runtime checkout does not exist.")
 
-    _run_protected(
-        ["git", "-c", "protocol.file.allow=never", "fetch",
-         "--prune", "origin", "master"],
-        cwd=LAYER3_RUNTIME_REPO,
-    )
-    _run_protected(
-        ["git", "reset", "--hard", "refs/remotes/origin/master"],
-        cwd=LAYER3_RUNTIME_REPO,
-    )
+        _run_protected(
+            ["git", "-c", "protocol.file.allow=never", "fetch",
+             "--prune", "origin", "master"],
+            cwd=LAYER3_RUNTIME_REPO,
+        )
+        _run_protected(
+            ["git", "reset", "--hard", "refs/remotes/origin/master"],
+            cwd=LAYER3_RUNTIME_REPO,
+        )
 
-    sha = _run_protected(
-        ["git", "rev-parse", "HEAD"], cwd=LAYER3_RUNTIME_REPO
-    ).stdout.strip()
+        sha = _run_protected(
+            ["git", "rev-parse", "HEAD"], cwd=LAYER3_RUNTIME_REPO
+        ).stdout.strip()
 
-    append_audit({
-        "event": "layer3_runtime_synced",
-        "commit_sha": sha,
-    })
-    return sha
+        append_audit({
+            "event": "layer3_runtime_synced",
+            "commit_sha": sha,
+        })
+        return sha
 
 async def layer3_loop() -> None:
     while True:
@@ -425,34 +424,33 @@ def init_db() -> None:
         ON patch_proposals(pr_repository, pr_number, commit_sha)
         """)
 
-
-@lock
 def append_audit(event: dict) -> None:
     """Append a hash-chained event; failure must deny/fail the operation."""
-    previous_hash = "0" * 64
-    if CHAIN_PATH.exists():
-        previous_hash = json.loads(CHAIN_PATH.read_text("utf-8"))["last_hash"]
+    with lock:
+        previous_hash = "0" * 64
+        if CHAIN_PATH.exists():
+            previous_hash = json.loads(CHAIN_PATH.read_text("utf-8"))["last_hash"]
 
-    record = {
-        "timestamp": utc_now(),
-        "previous_hash": previous_hash,
-        **event,
-    }
-    record_hash = hashlib.sha256(canonical_json(record).encode("utf-8")).hexdigest()
-    record["hash"] = record_hash
+        record = {
+            "timestamp": utc_now(),
+            "previous_hash": previous_hash,
+            **event,
+        }
+        record_hash = hashlib.sha256(canonical_json(record).encode("utf-8")).hexdigest()
+        record["hash"] = record_hash
 
-    # Flush and fsync before reporting success.
-    with AUDIT_PATH.open("a", encoding="utf-8") as f:
-        f.write(canonical_json(record) + "\n")
-        f.flush()
-        os.fsync(f.fileno())
+        # Flush and fsync before reporting success.
+        with AUDIT_PATH.open("a", encoding="utf-8") as f:
+            f.write(canonical_json(record) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
 
-    tmp = CHAIN_PATH.with_suffix(".tmp")
-    with tmp.open("w", encoding="utf-8") as f:
-        json.dump({"last_hash": record_hash}, f)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, CHAIN_PATH)
+        tmp = CHAIN_PATH.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as f:
+            json.dump({"last_hash": record_hash}, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, CHAIN_PATH)
 
 
 def reserve_budget(request_id: str, max_input: int, max_output: int) -> Tuple[str, float]:
