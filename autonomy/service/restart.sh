@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cp /media/jrising/common/arachne/layer3/home/arachne/autonomy/service/server-runtime.example.json /etc/arachne-kernel/runtime.json
+cp /media/jrising/common/arachne/layer3/home/arachne/autonomy/server-runtime.example.json /etc/arachne-kernel/runtime.json
 sudo chown root:arachne-kernel /etc/arachne-kernel/runtime.json
 sudo chmod 0640 /etc/arachne-kernel/runtime.json
 
