@@ -153,16 +153,16 @@ After=network-online.target
 RequiresMountsFor=/media/jrising/common/arachne/layer3
 
 [Service]
-Type=simple
+Type=oneshot
 User=arachne
 Group=arachne
-WorkingDirectory=/media/jrising/common/arachne/layer3/work
-ExecStart=/usr/bin/python3 /media/jrising/common/arachne/layer3/work/main.py
+WorkingDirectory=/media/jrising/common/arachne/layer3/home/arachne
+ExecStart=/media/jrising/common/arachne/layer3/home/venv/bin/python /media/jrising/common/arachne/layer3/home/arachne/main.py
 
 Restart=on-failure
 RestartSec=30
 KillMode=control-group
-TimeoutStopSec=30
+TimeoutStartSec=10min
 
 # Hard compute limits
 CPUQuota=400%
@@ -174,7 +174,7 @@ TasksMax=512
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ProtectHome=yes
+ProtectHome=no
 ReadWritePaths=/media/jrising/common/arachne/layer3
 RestrictSUIDSGID=yes
 RestrictRealtime=yes
@@ -207,6 +207,21 @@ Inspect resource enforcement:
 ```bash
 systemctl show arachne-agent \
   -p CPUQuotaPerSecUSec -p MemoryMax -p MemoryCurrent -p TasksCurrent
+```
+
+You will also need `/etc/systemd/system/arachne-agent.timer`:
+```
+[Unit]
+Description=Run Arachne autonomous task regularly
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=1s
+Unit=arachne-agent.service
+
+[Install]
+WantedBy=timers.target
 ```
 
 ---
