@@ -1,4 +1,4 @@
-"""Protected deployment configuration.
+|"""Protected deployment configuration.
 
 Production config is root-owned. Local config is explicitly development-only.
 """
@@ -7,6 +7,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 
 @dataclass(frozen=True)
@@ -20,7 +21,7 @@ class RuntimeConfig:
     dashboard_status: Path
     git_mirror_root: Path
     git_worktree_root: Path
-    socket_path: Path | None
+    socket_path: Optional[Path]
     layer3_runtime_repo: Path
     layer3_entrypoint: Path
 

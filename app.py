@@ -576,6 +576,7 @@ def checkupdate():
 
 @app.route("/autonomy")
 def autonomy_dashboard():
+    print("OKAY")
     return render_template("autonomy-dashboard.html")
 
 @app.route("/autonomy/api/snapshot")
