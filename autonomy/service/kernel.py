@@ -158,7 +158,7 @@ def run_layer3_once() -> None:
         os.setuid(arachne.pw_uid)
 
     result = subprocess.run(
-        [sys.executable, str(LAYER3_ENTRYPOINT)],
+        [CONFIG.venv_python_path, str(LAYER3_ENTRYPOINT)],
         cwd=str(LAYER3_RUNTIME_REPO),
         env={
             "PATH": "/usr/bin:/bin",

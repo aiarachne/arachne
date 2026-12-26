@@ -8,6 +8,7 @@
     "git_mirror_root": "/var/lib/arachne-kernel/git-mirrors",
     "git_worktree_root": "/var/lib/arachne-kernel/worktrees",
     "socket_path": "/run/arachne-kernel/llm.sock",
+    "venv_python_path": "/media/jrising/common/arachne/layer3/home/venv/bin/python",
     "layer3_entrypoint": "main.py"
 }
 

@@ -21,6 +21,7 @@ class RuntimeConfig:
     git_mirror_root: Path
     git_worktree_root: Path
     socket_path: Path | None
+    venv_python_path: Path
     layer3_entrypoint: Path
 
 def _path(root: Path, value: str) -> Path:
@@ -61,6 +62,7 @@ def load_runtime_config() -> RuntimeConfig:
             _path(repo_root, values["socket_path"])
             if values.get("socket_path") else None
         ),
+        venv_python_path=_path(repo_root, values["venv_python_path"]),
         layer3_entrypoint=_path(
             repo_root,
             values.get("layer3_entrypoint", "main.py"),

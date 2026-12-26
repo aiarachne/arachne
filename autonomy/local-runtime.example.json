@@ -8,5 +8,6 @@
     "git_mirror_root": "autonomy-state/kernel/git-mirrors",
     "git_worktree_root": "autonomy-state/kernel/worktrees",
     "socket_path": "autonomy-state/kernel/llm.sock",
+    "venv_python_path": "venv2026/bin/python",
     "layer3_entrypoint": "main.py"
 }
