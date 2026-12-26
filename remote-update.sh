@@ -47,7 +47,7 @@ REQUIREMENT_OVERRIDES=(
     "grpcio-status>=1.71.0"
     "pillow>=12.3.0"
     "rpds-py>=0.22.0"
-    "filelock>=4"
+    "filelock>=4.0"
 )
 
 
