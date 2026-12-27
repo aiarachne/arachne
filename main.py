@@ -310,7 +310,7 @@ def validate_proposal(proposal: Dict[str, Any]) -> Dict[str, Any]:
     if len(patch) > 200_000 or not patch.startswith("diff --git "):
         raise ValueError("Proposal must contain a bounded standard unified Git diff.")
     if "\n../" in patch or " /dev/" in patch or ".git/" in patch:
-        raise ValueError("Proposal contains a forbidden patch path.")
+        raise ValueError("Proposal contains a forbidden patch path:" + patch)
 
     if re.search(r"(?m)^index\s+[0-9a-f]+\.\.[0-9a-f]+(?:\s+\d{6})?\s*$", patch):
         raise ValueError(
@@ -491,7 +491,7 @@ def get_patch(messages, intent, attempt=1):
                                          {"role": "user", "content": "Sorry, there was a JSON decode error. Can you try again?"}],
                              intent, attempt=2)
         
-        raise ValueError("LLM returned non-JSON get_patch output") from exc
+        raise ValueError("LLM returned non-JSON get_patch output" + response["text"]) from exc
 
     try:
         return validate_proposal(proposal)
