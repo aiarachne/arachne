@@ -554,6 +554,7 @@ of objects in this form:
   }
 ]
 ```
+Include in the description all relevant information about prior investigations and broader plans and assumptions, as this may otherwise be missed by the next task.
 
 ## Memory items
 

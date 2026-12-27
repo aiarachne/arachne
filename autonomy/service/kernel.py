@@ -801,6 +801,11 @@ async def handle_user_notice(request: dict) -> dict:
 
 
 async def handle_client(reader, writer):
+    result = {
+        "ok": False,
+        "request_id": "unknown",
+        "error": "Request could not be processed.",
+    }
     try:
         sock = writer.get_extra_info("socket")
         _, uid, _ = struct.unpack(
@@ -814,15 +819,24 @@ async def handle_client(reader, writer):
             raise Denied("Request missing or exceeds maximum size.")
 
         result = await dispatch_request(json.loads(raw.decode("utf-8")))
-
-    except (Denied, json.JSONDecodeError, UnicodeDecodeError) as e:
+    except asyncio.TimeoutError:
+        result = {
+            "ok": False,
+            "request_id": "unknown",
+            "error": "Request timed out.",
+        }
+    except (Denied, ValueError, UnicodeDecodeError) as e:
+        # ValueError includes StreamReader's over-limit readline failure,
+        # as well as JSONDecodeError.
         result = {"ok": False, "request_id": "unknown", "error": str(e)}
 
     finally:
-        writer.write((json.dumps(result) + "\n").encode("utf-8"))
-        await writer.drain()
-        writer.close()
-        await writer.wait_closed()
+        try:
+            writer.write((json.dumps(result) + "\n").encode("utf-8"))
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
 
 async def run_supervisor_cycle_once() -> None:
     """Run one protected Layer-2 supervisory pass."""
@@ -1345,7 +1359,8 @@ async def main() -> None:
         inherited = socket.fromfd(3, socket.AF_UNIX, socket.SOCK_STREAM)
         inherited.setblocking(False)
 
-        server = await asyncio.start_unix_server(handle_client, sock=inherited)
+        server = await asyncio.start_unix_server(handle_client, sock=inherited,
+                                                 limit=MAX_REQUEST_BYTES)
         async with server:
             await server.serve_forever()
 
@@ -1355,11 +1370,12 @@ async def main() -> None:
             await supervisor_task
         except asyncio.CancelledError:
             pass
-        layer3_task.cancel()
-        try:
-            await layer3_task
-        except asyncio.CancelledError:
-            pass
+        if layer3_task is not None:
+            layer3_task.cancel()
+            try:
+                await layer3_task
+            except asyncio.CancelledError:
+                pass
 
 
 if __name__ == "__main__":
