@@ -86,18 +86,20 @@ def _run(args, *, cwd=None, env=None):
 
 def _git_env() -> dict:
     token = github.TOKEN
-    if not isinstance(token, str) or not token:
-        raise MaterializationError("Protected GitHub credential is unavailable.")
+    if not isinstance(token, str) or not token.strip():
+        raise MaterializationError(
+            "SUPEREGO_GITHUB_TOKEN is unavailable to the kernel service."
+        )
 
     basic = base64.b64encode(
-        ("x-access-token:" + token).encode("utf-8")
+        f"x-access-token:{token.strip()}".encode("utf-8")
     ).decode("ascii")
 
-    # Passed only to short-lived protected git subprocesses.
     return {
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
-        "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic " + basic,
+        "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
+        "GIT_TERMINAL_PROMPT": "0",
     }
 
 
