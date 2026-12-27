@@ -108,16 +108,17 @@ def _run_protected(args: List[str], *, cwd: Path) -> subprocess.CompletedProcess
         "GIT_TERMINAL_PROMPT": "0",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
-    return subprocess.run(
-        args,
-        cwd=str(cwd),
-        env=env,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=120,
-        check=True,
-    )
+    try:
+        return subprocess.run(
+            args, cwd=str(cwd), env=env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=120, check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(
+            f"Protected command failed: rc={exc.returncode}; "
+            f"stderr={exc.stderr[-2000:]!r}"
+        ) from exc
 
 def sync_layer3_runtime() -> str:
     """Fast-forward the protected runtime checkout to approved origin/master."""
