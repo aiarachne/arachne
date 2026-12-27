@@ -455,7 +455,7 @@ def get_patch(messages, intent, attempt=1):
     patch_messages = messages + [{
         "role": "user",
         "content": json.dumps({
-            "request": "Produce a patch proposal only.",
+            "request": "Produce a patch proposal only, as a JSON dictionary.",
             "patch_intent": intent,
             "contract": {
                 "required_fields": [
@@ -484,7 +484,7 @@ def get_patch(messages, intent, attempt=1):
         # response_schema=PATCH_PROPOSAL_SCHEMA, if supported by client
     )
     try:
-        proposal = json.loads(response["text"]) | intent
+        proposal = json.loads(response["text"].strip("`json")) | intent
     except json.JSONDecodeError as exc:
         if attempt == 1:
             return get_patch(messages + [{"role": "assistant", "content": response["text"]},
