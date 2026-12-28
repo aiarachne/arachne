@@ -24,3 +24,4 @@ tasks that do recur until complete):
  (gemini-3.6-flash) model can be selected and a smart (gpt-5.6-terra)
  can be. Perhaps in this also integrate a cleaner version of chatwrap
  adapter and model selection code into llm_call.
+ - Embed current task system within a more fluid goals framework, both to avoid seeing tasks as isolated and to provide a way for a one shot task stymied by a bug to not cause an intended task to be dropped.
