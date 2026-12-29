@@ -32,7 +32,7 @@ SUPERVISED_REPOS = {
 
     "aiarachne/chatwrap": {
         "fork_owner": "aiarachne",
-        "mergeable_base_branches": {"master"},
+        "mergeable_base_branches": {"main"},
     },
     "jrising/chatwrap": {
         "fork_owner": "aiarachne",

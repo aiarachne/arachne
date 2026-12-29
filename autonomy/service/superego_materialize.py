@@ -30,13 +30,14 @@ PATCH_TARGETS = {
     },
     "chatwrap": {
         "fork_repository": "aiarachne/chatwrap",
+        "upstream_repository": "jrising/chatwrap",
         "base_repository": "aiarachne/chatwrap",
-        "base_branch": "master",
+        "base_branch": "main",
         "head_owner": "aiarachne",
         "git_base_remote": "origin",
         "required_matching_refs": (
-            "refs/heads/master",
-            "refs/remotes/upstream/master",
+            "refs/heads/main",
+            "refs/remotes/upstream/main",
         ),
         "pr_repositories": [
             "aiarachne/chatwrap",

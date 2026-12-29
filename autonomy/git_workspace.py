@@ -25,7 +25,7 @@ TARGETS = {
     "chatwrap": {
         "repository": "aiarachne/chatwrap",
         "remote": "origin",
-        "branch": "master",
+        "branch": "main",
     },
 }
 
@@ -122,8 +122,8 @@ def ensure_chatwrap_repo(parent_repo: Path) -> Path:
     else:
         git("remote", "set-url", "upstream", CHATWRAP_UPSTREAM_URL, cwd=chatwrap)
 
-    git("fetch", "--prune", "origin", "master", cwd=chatwrap)
-    git("fetch", "--prune", "upstream", "master", cwd=chatwrap)
+    git("fetch", "--prune", "origin", "main", cwd=chatwrap)
+    git("fetch", "--prune", "upstream", "main", cwd=chatwrap)
 
     return chatwrap
 
