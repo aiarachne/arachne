@@ -72,25 +72,31 @@ def ensure_agent_repo() -> Path:
 
 def ensure_chatwrap_repo(parent_repo: Path) -> Path:
     """
-    Prepare Layer 3's existing chatwrap submodule for read-only planning
-    against aiarachne/chatwrap master.
+    Initialize the chatwrap submodule inside the separate Layer-3 target
+    workspace and fetch the fixed protected remotes.
 
-    This does not commit or push and is not relied upon for authorization:
-    Layer 2 re-fetches, validates, applies, and materializes every patch.
+    This workspace is not Layer 3's live cwd. It is used only to determine
+    the base SHA to bind into a chatwrap proposal. Layer 2 independently
+    validates that SHA and applies the patch in its own protected worktree.
     """
-    chatwrap = parent_repo / CHATWRAP_PATH
+    chatwrap = parent_repo / "chatwrap"
 
-    # Initialize only the declared submodule. File transport remains forbidden.
+    # Initialize precisely the declared submodule at the parent workspace's
+    # gitlink. This is just enough to establish its local Git metadata.
     git(
         "-c", "protocol.file.allow=never",
-        "submodule", "update", "--init", "--checkout", "--", CHATWRAP_PATH,
+        "submodule", "update", "--init", "--checkout", "--", "chatwrap",
         cwd=parent_repo,
     )
 
-    if not (chatwrap / ".git").exists():
+    if not chatwrap.is_dir():
         raise RuntimeError("chatwrap submodule was not initialized.")
 
-    # Do not trust mutable Layer-3 Git remote settings.
+    # The submodule's .git is normally a gitfile, rather than a directory.
+    if not (chatwrap / ".git").exists():
+        raise RuntimeError("chatwrap submodule has no Git metadata.")
+
+    # Reset mutable remote configuration to fixed, protected identities.
     git("remote", "set-url", "origin", CHATWRAP_FORK_URL, cwd=chatwrap)
 
     remotes = set(git("remote", cwd=chatwrap).splitlines())
@@ -102,30 +108,22 @@ def ensure_chatwrap_repo(parent_repo: Path) -> Path:
     git("fetch", "--prune", "origin", "master", cwd=chatwrap)
     git("fetch", "--prune", "upstream", "master", cwd=chatwrap)
 
-    # Planning evidence and proposal paths now correspond to the protected
-    # chatwrap target base, rather than the parent repository's old gitlink.
-    git("checkout", "--detach", "origin/master", cwd=chatwrap)
     return chatwrap
 
-
 def patch_target_status() -> dict:
-    """Return authoritative planning bases for the three patch targets."""
-    repo = ensure_agent_repo()
-    chatwrap = ensure_chatwrap_repo(repo)
+    workspace = ensure_agent_repo()
+    chatwrap_workspace = ensure_chatwrap_repo(workspace)
+
     result = {}
-
     for target, policy in TARGETS.items():
-        if target == "chatwrap":
-            target_repo = chatwrap
-        else:
-            target_repo = repo
-
-        base_ref = "{}/{}".format(policy["remote"], policy["branch"])
+        target_repo = (
+            chatwrap_workspace if target == "chatwrap" else workspace
+        )
+        base_ref = f"{policy['remote']}/{policy['branch']}"
         result[target] = {
             "repository": policy["repository"],
             "base_branch": policy["branch"],
             "base_ref": base_ref,
             "base_sha": git("rev-parse", base_ref, cwd=target_repo),
         }
-
     return result
