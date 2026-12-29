@@ -18,7 +18,7 @@ MAX_POLL_LIMIT = 100
 
 def _authorized_sync_client():
     supplied = request.headers.get("Authorization", "")
-    expected = "Bearer " + current_app.config["AUTONOMY_SYNC_TOKEN"]
+    expected = "Bearer " + os.getenv("AUTONOMY_SYNC_TOKEN")
     return hmac.compare_digest(supplied, expected)
 
 
@@ -29,7 +29,7 @@ def receive_ai2user():
         return jsonify(error="request too large"), 413
 
     supplied = request.headers.get("X-Arachne-Signature", "")
-    secret = current_app.config["AI2USER_HMAC_KEY"].encode("utf-8")
+    secret = os.getenv("AI2USER_HMAC_KEY").encode("utf-8")
     expected = hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
 
     if not hmac.compare_digest(supplied, expected):
