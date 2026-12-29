@@ -168,7 +168,7 @@ def requeue(paths: Dict[str, Path], task_id: str, error: str, attempt_note=None)
             if attempt_note:
                 journal = task.setdefault("attempt_journal", [])
                 journal.append({
-                    "at": utcnow_iso(),
+                    "at": datetime.now(timezone.utc).isoformat(),
                     "reason": reason[:1_500],
                     "note": attempt_note[:8_000],
                 })
