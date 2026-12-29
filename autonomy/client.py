@@ -223,6 +223,18 @@ def get_supervisor_messages(
 
     return messages
 
+def get_budget_status() -> Dict[str, Any]:
+    response = _kernel_request({
+        "operation": "get_budget_status",
+        "request_id": str(uuid.uuid4())
+    })
+
+    budget = response.get("budget")
+    if not isinstance(budget, dict):
+        raise KernelProtocolError("Kernel response was not a dictionary")
+
+    return budget
+
 
 def acknowledge_supervisor_message(
     message_id: str,

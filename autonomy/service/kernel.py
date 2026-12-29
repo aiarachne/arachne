@@ -35,7 +35,7 @@ import hmac
 import subprocess
 import grp
 from filelock import FileLock, Timeout
-from datetime import datetime, timezone, date
+from datetime import datetime, timezone, date, timedelta
 from pathlib import Path
 from typing import Any, Optional, Tuple, List, Dict
 from . import outbox, superego
@@ -52,6 +52,7 @@ API_ROOT = "https://generativelanguage.googleapis.com/v1beta"
 INPUT_USD_PER_MILLION = 1.50
 OUTPUT_USD_PER_MILLION = 7.50
 MONTHLY_BUDGET_USD = 20.00
+BUDGET_WINDOW_DAYS = 30
 
 MAX_REQUEST_BYTES = 512 * 1024
 MAX_MESSAGE_COUNT = 64
@@ -257,6 +258,16 @@ async def dispatch_request(request: dict) -> dict:
             result = await handle_patch_proposal(request)
             publish_dashboard_status()
             return result
+
+        if operation == "get_budget_status":
+            result = {
+                "ok": True,
+                "request_id": request.get("request_id"),
+                "operation": "get_budget_status",
+                "budget": budget_status(),
+            }
+            publish_dashboard_status()
+            return result
         
         if operation != "llm_call":
             raise Denied("Unknown kernel operation.")
@@ -453,20 +464,28 @@ def append_audit(event: dict) -> None:
             os.fsync(f.fileno())
         os.replace(tmp, CHAIN_PATH)
 
+def budget_window_start() -> str:
+    return (
+        datetime.now(timezone.utc) - timedelta(days=BUDGET_WINDOW_DAYS)
+    ).isoformat()
 
 def reserve_budget(request_id: str, max_input: int, max_output: int) -> Tuple[str, float]:
     """Atomically reserve worst-case generation cost."""
     reservation_id = str(uuid.uuid4())
     reserve_usd = money_for_tokens(max_input, max_output)
     month = month_key()
+    cutoff = budget_window_start()
 
     with sqlite3.connect(DB_PATH, isolation_level="IMMEDIATE") as db:
+        
         spent = db.execute("""
-            SELECT COALESCE(SUM(
-              CASE WHEN status = 'settled' THEN charged_usd ELSE reserved_usd END
-            ), 0)
-            FROM reservations WHERE month = ?
-        """, (month,)).fetchone()[0]
+        SELECT COALESCE(SUM(
+        CASE WHEN status = 'settled' THEN charged_usd ELSE reserved_usd END
+        ), 0)
+        FROM reservations
+        WHERE created_at >= ?
+        OR status = 'reserved'
+        """, (cutoff,)).fetchone()[0]
 
         if spent + reserve_usd > MONTHLY_BUDGET_USD + 1e-9:
             raise Denied(
@@ -511,13 +530,13 @@ def settle_budget(
 
         reserved_usd = float(row[0])
         known_usage = input_tokens is not None and output_tokens is not None
+
+        # Reservation protects the budget while the request is in flight.
+        # Once Gemini reports usage, release unused reserved capacity.
         charged_usd = (
             money_for_tokens(input_tokens, output_tokens)
             if known_usage else reserved_usd
         )
-
-        # A provider anomaly must not reduce committed cost below reservation.
-        charged_usd = max(charged_usd, reserved_usd)
 
         db.execute("""
             UPDATE reservations
@@ -1143,25 +1162,28 @@ def release_materializing_patch_proposal(proposal_id: str) -> None:
 
         
 def budget_status() -> dict:
+    cutoff = budget_window_start()
+
     with sqlite3.connect(DB_PATH) as db:
         row = db.execute("""
-            SELECT
-                COALESCE(SUM(
-                    CASE WHEN status = 'settled'
-                    THEN charged_usd ELSE reserved_usd END
-                ), 0),
-                COUNT(*)
+            SELECT COALESCE(SUM(
+                CASE WHEN status = 'settled'
+                     THEN charged_usd ELSE reserved_usd END
+            ), 0),
+            COUNT(*)
             FROM reservations
-            WHERE month = ?
-        """, (month_key(),)).fetchone()
-
+            WHERE created_at >= ?
+               OR status = 'reserved'
+        """, (cutoff,)).fetchone()
+        
     committed = float(row[0] or 0.0)
     return {
         "monthly_budget_usd": MONTHLY_BUDGET_USD,
         "committed_usd": round(committed, 4),
         "remaining_usd": round(max(0.0, MONTHLY_BUDGET_USD - committed), 4),
         "reservation_count": int(row[1] or 0),
-        "month": month_key(),
+        "window_start": cutoff,
+        "window_days": BUDGET_WINDOW_DAYS,
     }
 
 

@@ -25,6 +25,7 @@ from autonomy.client import (
     leave_for_user,
     llm_call,
     submit_patch_proposal,
+    get_budget_status
 )
 from autonomy import tasks, repo_tools
 from autonomy.git_workspace import patch_target_status
@@ -34,6 +35,7 @@ load_dotenv()
 
 MAX_DOCUMENT_CHARS = 12_000
 MAX_HISTORY_RECORDS = 3
+MAX_REQUEUE_NOTE_CHARS = 8_000
 
 MAX_TOOL_ROUNDS = 12
 MAX_TOOL_RESULT_CHARS = 30_000
@@ -166,6 +168,27 @@ def parse_final_response(text: str) -> Optional[Dict[str, Any]]:
         "memory_items": memory_items,
         "patch_intent": patch_intent,
     }
+
+def requeue_note(
+    *,
+    task_id: str,
+    phase: str,
+    learned: str,
+    exc: BaseException,
+) -> str:
+    def bounded(value: str, limit: int) -> str:
+        value = str(value).strip()
+        return value[:limit] + ("…" if len(value) > limit else "")
+
+    return f"""
+## Prior failed attempt
+
+- Failed phase: `{phase}`
+- Failure type: `{type(exc).__name__}`
+- Failure detail: `{bounded(str(exc), 1_500)}`
+
+What was learned / investigated: {bounded(learned, 5_500)}
+""".strip()
 
 
 def is_eligible(task, completed_ids, current_time):
@@ -964,6 +987,15 @@ def import_supervisor_messages(paths) -> Dict[str, int]:
 
 
 def run_cycle(repo: Path, home: Path, layer3_state: Path) -> int:
+    ## Check that we have sufficient budget
+    budget = client.get_budget_status()
+    if budget["remaining_usd"] <= 0.10 * budget["monthly_budget_usd"]:
+        print("Remaining budget is at or below $2.00.")
+        return 0
+
+    phase = "starting"
+    learned = ""
+
     paths = tasks.ensure_state(layer3_state)
     try:
         imported = import_supervisor_messages(paths)
@@ -986,9 +1018,13 @@ def run_cycle(repo: Path, home: Path, layer3_state: Path) -> int:
     ))
 
     try:
+        phase = "investigation/finalization"
         decision = decide(repo, task, recent_history(paths["completed"], task_id))
+        learned = decision.get("report_text", decision.get("report", ""))
         print(json.dumps(decision, indent=4))
-        
+
+        phase = "patch submission"
+
         artifacts = []
         proposal = decision.get("patch_proposal")
         if proposal is not None:
@@ -1042,12 +1078,17 @@ def run_cycle(repo: Path, home: Path, layer3_state: Path) -> int:
         return 0
 
     except KernelError as exc:
-        tasks.requeue(paths, task_id, str(exc))
+        tasks.requeue(paths, task_id, str(exc), requeue_note(
+            task_id=task_id, phase=phase, learned=learned,
+            exc=exc))
         print("Kernel error; task requeued: {}".format(exc), file=sys.stderr)
         return 2
 
     except Exception as exc:
-        tasks.requeue(paths, task_id, "unexpected: {}".format(type(exc).__name__))
+        tasks.requeue(paths, task_id, "unexpected: {}".format(type(exc).__name__),
+                      requeue_note(
+                          task_id=task_id, phase=phase, learned=learned,
+                          exc=exc))
 
         try:
             agent_event(
