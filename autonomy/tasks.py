@@ -159,11 +159,28 @@ def mark_running(paths: Dict[str, Path], task_id: str) -> Dict[str, Any]:
     raise RuntimeError("Queued task not found: {}".format(task_id))
 
 
-def requeue(paths: Dict[str, Path], task_id: str, error: str) -> None:
+def requeue(paths: Dict[str, Path], task_id: str, error: str, attempt_note=None) -> None:
     tasks = read_jsonl(paths["tasks"])
     for task in tasks:
         if task.get("task_id") == task_id:
             task.update(status="queued", last_error=error, last_attempt_at=now())
+
+            if attempt_note:
+                journal = task.setdefault("attempt_journal", [])
+                journal.append({
+                    "at": datetime.now(timezone.utc).isoformat(),
+                    "reason": error[:1_500],
+                    "note": attempt_note[:8_000],
+                })
+                task["attempt_journal"] = journal[-3:]
+
+                # Make it available in the normal prompt context.
+                task["description"] = (
+                    task["description"].split("\n\n## Prior failed attempt")[0].rstrip()
+                    + "\n\n"
+                    + "\n\n".join(item["note"] for item in task["attempt_journal"])
+                )
+            
             write_jsonl(paths["tasks"], tasks)
             return
     raise RuntimeError("Task not found: {}".format(task_id))
