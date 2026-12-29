@@ -428,6 +428,25 @@ def init_db() -> None:
         )
         """)
         db.execute("""
+CREATE TABLE IF NOT EXISTS patch_proposal_prs (
+    proposal_id TEXT NOT NULL,
+    repository TEXT NOT NULL,
+    pr_number INTEGER NOT NULL,
+    pr_url TEXT NOT NULL,
+    head_sha TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (proposal_id, repository),
+    UNIQUE (repository, pr_number, head_sha),
+    FOREIGN KEY (proposal_id)
+        REFERENCES patch_proposals(proposal_id)
+
+)
+        """)
+        db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_patch_proposal_prs_lookup
+        ON patch_proposal_prs(repository, pr_number, head_sha)
+        """)
+        db.execute("""
         CREATE INDEX IF NOT EXISTS idx_patch_proposals_pending
         ON patch_proposals(status, received_at)
         """)
@@ -1100,6 +1119,22 @@ def reject_materialization(proposal_id, decision):
             )
 
 def record_patch_submission(proposal_id: str, result: Dict[str, Any]) -> None:
+    prs = result.get("prs")
+    if not isinstance(prs, list) or not prs:
+        raise RuntimeError("Materializer returned no pull requests.")
+
+    required = {"repository", "number", "url", "head_sha"}
+    for pr in prs:
+        if (
+            not isinstance(pr, dict)
+            or set(pr) < required
+            or not isinstance(pr["repository"], str)
+            or not isinstance(pr["number"], int)
+            or not isinstance(pr["url"], str)
+            or not isinstance(pr["head_sha"], str)
+        ):
+            raise RuntimeError("Materializer returned an invalid PR record.")
+
     with sqlite3.connect(DB_PATH, isolation_level="IMMEDIATE") as db:
         cursor = db.execute("""
             UPDATE patch_proposals
@@ -1107,23 +1142,37 @@ def record_patch_submission(proposal_id: str, result: Dict[str, Any]) -> None:
                 materialized_at = ?,
                 claimed_at = NULL,
                 branch_name = ?,
-                commit_sha = ?,
-                pr_repository = ?,
-                pr_number = ?,
-                pr_url = ?
+                commit_sha = ?
             WHERE proposal_id = ? AND status = 'materializing'
         """, (
             utc_now(),
             result["branch_name"],
             result["commit_sha"],
-            result["pr_repository"],
-            result["pr_number"],
-            result["pr_url"],
             proposal_id,
         ))
 
         if cursor.rowcount != 1:
             raise RuntimeError("Patch proposal was no longer materializing.")
+
+        for pr in prs:
+            db.execute("""
+                INSERT INTO patch_proposal_prs (
+                    proposal_id, repository, pr_number, pr_url,
+                    head_sha, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(proposal_id, repository) DO UPDATE SET
+                    pr_number = excluded.pr_number,
+                    pr_url = excluded.pr_url,
+                    head_sha = excluded.head_sha,
+                    created_at = excluded.created_at
+            """, (
+                proposal_id,
+                pr["repository"],
+                pr["number"],
+                pr["url"],
+                pr["head_sha"],
+                utc_now(),
+            ))
 
 
 def get_proposal_for_pr(
@@ -1131,21 +1180,23 @@ def get_proposal_for_pr(
     pr_number: int,
     head_sha: str,
 ) -> Optional[Dict[str, Any]]:
-    """Find the protected proposal responsible for this exact PR head."""
     with sqlite3.connect(DB_PATH) as db:
         db.row_factory = sqlite3.Row
-
         row = db.execute("""
-            SELECT proposal_id, task_id, target, base_sha,
-                   title, summary, body, patch, patch_sha256,
-                   branch_name, commit_sha, pr_repository,
-                   pr_number, pr_url, materialized_at
-            FROM patch_proposals
-            WHERE pr_repository = ?
-              AND pr_number = ?
-              AND commit_sha = ?
-              AND status = 'submitted'
-            ORDER BY materialized_at DESC
+            SELECT p.proposal_id, p.task_id, p.target, p.base_sha,
+                   p.title, p.summary, p.body, p.patch, p.patch_sha256,
+                   p.branch_name, p.commit_sha, p.materialized_at,
+                   m.repository AS pr_repository,
+                   m.pr_number,
+                   m.pr_url,
+                   m.head_sha AS pr_head_sha
+            FROM patch_proposals AS p
+            JOIN patch_proposal_prs AS m
+              ON m.proposal_id = p.proposal_id
+            WHERE m.repository = ?
+              AND m.pr_number = ?
+              AND m.head_sha = ?
+              AND p.status = 'submitted'
             LIMIT 1
         """, (repo, pr_number, head_sha)).fetchone()
 

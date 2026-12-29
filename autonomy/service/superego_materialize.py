@@ -13,16 +13,35 @@ MAX_CUMULATIVE_PATCH_BYTES = 256 * 1024
 
 PATCH_TARGETS = {
     "autonomy": {
+        "fork_repository": "aiarachne/arachne",
         "base_repository": "aiarachne/arachne",
         "base_branch": "master",
         "head_owner": "aiarachne",
         "git_base_remote": "origin",
+        "pr_repositories": ["aiarachne/arachne"],
     },
     "service": {
+        "fork_repository": "aiarachne/arachne",
         "base_repository": "jrising/arachne",
         "base_branch": "master",
         "head_owner": "aiarachne",
         "git_base_remote": "upstream",
+        "pr_repositories": ["jrising/arachne"],
+    },
+    "chatwrap": {
+        "fork_repository": "aiarachne/chatwrap",
+        "base_repository": "aiarachne/chatwrap",
+        "base_branch": "master",
+        "head_owner": "aiarachne",
+        "git_base_remote": "origin",
+        "required_matching_refs": (
+            "refs/heads/master",
+            "refs/remotes/upstream/master",
+        ),
+        "pr_repositories": [
+            "aiarachne/chatwrap",
+            "jrising/chatwrap",
+        ],
     },
 }
 
@@ -111,28 +130,29 @@ def _git(*args, cwd=None):
     )
 
 
-def _mirror_path() -> Path:
-    return MIRROR_ROOT / "aiarachne-arachne.git"
+def _mirror_path(policy: dict) -> Path:
+    owner, name = policy["fork_repository"].split("/", 1)
+    return MIRROR_ROOT / f"{owner}-{name}.git"
 
 
-def ensure_mirror() -> Path:
-    """Initialize once from the approved fork; fetch on each use."""
-    MIRROR_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-    mirror = _mirror_path()
+def ensure_mirror(policy: dict) -> Path:
+    mirror = _mirror_path(policy)
+    fork = policy["fork_repository"]
 
     if not mirror.exists():
-        _git(
-            "clone", "--mirror", "https://github.com/aiarachne/arachne.git",
-            str(mirror),
-        )
-        _git(
-            "remote", "add", "upstream",
-            "https://github.com/jrising/arachne.git",
-            cwd=mirror,
-        )
+        _git("clone", "--mirror", f"https://github.com/{fork}.git", str(mirror))
+        if policy["git_base_remote"] == "upstream":
+            upstream = (
+                "jrising/chatwrap"
+                if fork == "aiarachne/chatwrap"
+                else "jrising/arachne"
+            )
+            _git("remote", "add", "upstream",
+                 f"https://github.com/{upstream}.git", cwd=mirror)
 
     _git("fetch", "--prune", "origin", cwd=mirror)
-    _git("fetch", "--prune", "upstream", cwd=mirror)
+    if policy["git_base_remote"] == "upstream":
+        _git("fetch", "--prune", "upstream", cwd=mirror)
     return mirror
 
 
@@ -194,7 +214,14 @@ def get_cumulative_pr_diff(
 
 def validate_patch_against_base(proposal: dict) -> None:
     policy = PATCH_TARGETS[proposal["target"]]
-    mirror = ensure_mirror()
+    mirror = ensure_mirror(policy)
+    for ref in policy.get("required_matching_refs", ()):
+        sha = _git("rev-parse", ref, cwd=mirror).stdout.strip()
+        if sha != actual_base:
+            raise StaleBaseError(
+                "Fork and upstream target branches differ; reconcile them before "
+                "submitting a chatwrap proposal."
+            )
 
     expected_ref = (
         f"refs/heads/{policy['base_branch']}"
@@ -227,9 +254,17 @@ def materialize_and_open_pr(proposal: dict, policy: dict) -> dict:
         raise MaterializationError("Patch exceeds protected materialization limit.")
 
     policy = PATCH_TARGETS[proposal["target"]]
-    mirror = ensure_mirror()
+    mirror = ensure_mirror(policy)
     remote = policy["git_base_remote"]
     branch = policy["base_branch"]
+
+    for ref in policy.get("required_matching_refs", ()):
+        sha = _git("rev-parse", ref, cwd=mirror).stdout.strip()
+        if sha != actual_base:
+            raise StaleBaseError(
+                "Fork and upstream target branches differ; reconcile them before "
+                "submitting a chatwrap proposal."
+            )
 
     expected_ref = (
         f"refs/heads/{branch}"
@@ -295,32 +330,35 @@ def materialize_and_open_pr(proposal: dict, policy: dict) -> dict:
         finally:
             _git("worktree", "remove", "--force", str(worktree), cwd=mirror)
 
-    head = policy["head_owner"] + ":" + branch
-    existing = github.find_open_pull_request(
-        policy["base_repository"], head, policy["base_branch"]
-    )
-    pr = existing or github.create_pull_request(
-        policy["base_repository"],
-        head,
-        policy["base_branch"],
-        proposal["title"],
-        proposal["body"] + "\n\n---\n"
-        + "Protected patch SHA-256: `" + proposal["patch_sha256"] + "`\n"
-        + "Base commit: `" + proposal["base_sha"] + "`\n"
-        + "Tests: not run by the initial protected materializer.",
-    )
-
-    pr_head_sha = ((pr.get("head") or {}).get("sha"))
-    if pr_head_sha != commit_sha:
-        raise MaterializationError(
-            "GitHub PR head does not match the protected materialized commit."
+    prs = []
+    for repository in policy["pr_repositories"]:
+        head = (
+            branch if repository == policy["fork_repository"]
+            else f"{policy['head_owner']}:{branch}"
         )
+        existing = github.find_open_pull_request(
+            repository, head, policy["base_branch"]
+        )
+        pr = existing or github.create_pull_request(
+            repository, head, policy["base_branch"],
+            proposal["title"],
+            proposal["body"] + "\n\n---\n"
+            f"Protected patch SHA-256: `{proposal['patch_sha256']}`\n"
+            f"Base commit: `{proposal['base_sha']}`\n"
+            "Tests: not run by the protected materializer.",
+        )
+        if pr["head"]["sha"] != commit_sha:
+            raise MaterializationError("GitHub PR head differs from materialized commit.")
+        prs.append({
+            "repository": repository,
+            "number": pr["number"],
+            "url": pr["html_url"],
+            "head_sha": commit_sha,
+        })
 
     return {
         "branch_name": branch,
         "commit_sha": commit_sha,
-        "pr_repository": policy["base_repository"],
-        "pr_number": pr["number"],
-        "pr_url": pr["html_url"],
-        "applied_patch_sha256": applied_patch_sha256
+        "applied_patch_sha256": applied_patch_sha256,
+        "prs": prs,
     }

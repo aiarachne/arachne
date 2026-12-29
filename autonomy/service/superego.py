@@ -1296,9 +1296,12 @@ async def process_approved_patch_proposals(
                 "patch_sha256": proposal["patch_sha256"],
                 "branch_name": result["branch_name"],
                 "commit_sha": result["commit_sha"],
-                "pr_repository": result["pr_repository"],
-                "pr_number": result["pr_number"],
-                "pr_url": result["pr_url"],
+                "pull_requests": [{
+                    "repository": pr["repository"],
+                    "number": pr["number"],
+                    "url": pr["url"],
+                    "head_sha": pr["head_sha"],
+                } for pr in result["prs"]],
             })
 
         except (InvalidPatchError, StaleBaseError) as exc:

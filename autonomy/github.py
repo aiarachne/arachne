@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List
 
-ALLOWED_REPOSITORY = "aiarache/arachne"
+ALLOWED_REPOSITORY = "aiarachne/arachne"
 ALLOWED_BASE = "autonomous"
 
 TEST_PROFILES = {

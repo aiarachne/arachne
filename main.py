@@ -40,7 +40,7 @@ MAX_REQUEUE_NOTE_CHARS = 8_000
 MAX_TOOL_ROUNDS = 12
 MAX_TOOL_RESULT_CHARS = 30_000
 
-ALLOWED_PATCH_TARGETS = {"autonomy", "service"}
+ALLOWED_PATCH_TARGETS = {"autonomy", "service", "chatwrap"}
 MAX_PATCH_BODY_CHARS = 20_000
 
 MAX_MEMORY_ITEMS = 3
@@ -351,6 +351,15 @@ create a pull request, or deploy anything.
 
 {yaml_text(targets)}
 
+For target `chatwrap`, inspect the checked-out `chatwrap/` submodule, but
+write patch file paths relative to that repository's root. For example, use
+`diff --git a/chatwrap_module.py b/chatwrap_module.py`, NOT
+`diff --git a/chatwrap/chatwrap_module.py b/chatwrap/chatwrap_module.py`.
+
+A `chatwrap` proposal changes `aiarachne/chatwrap`; it does not update the
+parent repository's submodule gitlink. Updating the parent gitlink is a later,
+separate `autonomy` or `service` proposal after the library change is merged.
+
 Codebase manifest
 {yaml_text(manifest)}
 
@@ -626,6 +635,10 @@ must not contain Git `index <old>..<new>` metadata.
 
 For a new file, use `--- /dev/null` and `+++ b/path`.
 For a deleted file, use `--- a/path` and `+++ /dev/null`.
+
+If the selected target is `chatwrap`, the patch root is the `chatwrap`
+repository itself. Do not prefix file names with `chatwrap/`.
+
 Do not modify `.git` paths, use path traversal, or include Markdown outside
 the two required sections.
 """.strip(),

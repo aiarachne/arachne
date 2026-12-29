@@ -29,6 +29,15 @@ SUPERVISED_REPOS = {
         "fork_owner": "aiarachne",
         "mergeable_base_branches": {"master"},
     },
+
+    "aiarachne/chatwrap": {
+        "fork_owner": "aiarachne",
+        "mergeable_base_branches": {"master"},
+    },
+    "jrising/chatwrap": {
+        "fork_owner": "aiarachne",
+        "mergeable_base_branches": set(),
+    },
 }
 
 TOKEN = os.getenv("SUPEREGO_GITHUB_TOKEN")

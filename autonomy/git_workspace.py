@@ -7,15 +7,24 @@ from .service.runtime_config import load_runtime_config
 FORK_URL = "https://github.com/aiarachne/arachne.git"
 UPSTREAM_URL = "https://github.com/jrising/arachne.git"
 
+CHATWRAP_FORK_URL = "https://github.com/aiarachne/chatwrap.git"
+CHATWRAP_UPSTREAM_URL = "https://github.com/jrising/chatwrap.git"
+CHATWRAP_PATH = "chatwrap"
+
 TARGETS = {
     "autonomy": {
-        "repository": "aiarache/arachne",
+        "repository": "aiarachne/arachne",
         "remote": "origin",
         "branch": "master",
     },
     "service": {
         "repository": "jrising/arachne",
         "remote": "upstream",
+        "branch": "master",
+    },
+    "chatwrap": {
+        "repository": "aiarachne/chatwrap",
+        "remote": "origin",
         "branch": "master",
     },
 }
@@ -29,18 +38,18 @@ def git(*args: str, cwd: Path) -> str:
     }
     result = subprocess.run(
         ["git", *args],
-        cwd=cwd,
+        cwd=str(cwd),
         env=env,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        timeout=180,
         check=True,
     )
     return result.stdout.strip()
 
 
 def ensure_agent_repo() -> Path:
-    """Create/update Layer 3's unprivileged source clone."""
     config = load_runtime_config()
     repo = config.layer3_repo
     repo.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -48,7 +57,6 @@ def ensure_agent_repo() -> Path:
     if not (repo / ".git").is_dir():
         git("clone", "--origin", "origin", FORK_URL, str(repo), cwd=repo.parent)
 
-    # Reset these deterministic remotes in case a prior task changed them.
     git("remote", "set-url", "origin", FORK_URL, cwd=repo)
 
     remotes = set(git("remote", cwd=repo).splitlines())
@@ -62,18 +70,62 @@ def ensure_agent_repo() -> Path:
     return repo
 
 
+def ensure_chatwrap_repo(parent_repo: Path) -> Path:
+    """
+    Prepare Layer 3's existing chatwrap submodule for read-only planning
+    against aiarachne/chatwrap master.
+
+    This does not commit or push and is not relied upon for authorization:
+    Layer 2 re-fetches, validates, applies, and materializes every patch.
+    """
+    chatwrap = parent_repo / CHATWRAP_PATH
+
+    # Initialize only the declared submodule. File transport remains forbidden.
+    git(
+        "-c", "protocol.file.allow=never",
+        "submodule", "update", "--init", "--checkout", "--", CHATWRAP_PATH,
+        cwd=parent_repo,
+    )
+
+    if not (chatwrap / ".git").exists():
+        raise RuntimeError("chatwrap submodule was not initialized.")
+
+    # Do not trust mutable Layer-3 Git remote settings.
+    git("remote", "set-url", "origin", CHATWRAP_FORK_URL, cwd=chatwrap)
+
+    remotes = set(git("remote", cwd=chatwrap).splitlines())
+    if "upstream" not in remotes:
+        git("remote", "add", "upstream", CHATWRAP_UPSTREAM_URL, cwd=chatwrap)
+    else:
+        git("remote", "set-url", "upstream", CHATWRAP_UPSTREAM_URL, cwd=chatwrap)
+
+    git("fetch", "--prune", "origin", "master", cwd=chatwrap)
+    git("fetch", "--prune", "upstream", "master", cwd=chatwrap)
+
+    # Planning evidence and proposal paths now correspond to the protected
+    # chatwrap target base, rather than the parent repository's old gitlink.
+    git("checkout", "--detach", "origin/master", cwd=chatwrap)
+    return chatwrap
+
+
 def patch_target_status() -> dict:
-    """Return the exact remote base commits to use in patch proposals."""
+    """Return authoritative planning bases for the three patch targets."""
     repo = ensure_agent_repo()
+    chatwrap = ensure_chatwrap_repo(repo)
     result = {}
 
     for target, policy in TARGETS.items():
-        base_ref = f"{policy['remote']}/{policy['branch']}"
+        if target == "chatwrap":
+            target_repo = chatwrap
+        else:
+            target_repo = repo
+
+        base_ref = "{}/{}".format(policy["remote"], policy["branch"])
         result[target] = {
             "repository": policy["repository"],
             "base_branch": policy["branch"],
             "base_ref": base_ref,
-            "base_sha": git("rev-parse", base_ref, cwd=repo),
+            "base_sha": git("rev-parse", base_ref, cwd=target_repo),
         }
 
     return result
