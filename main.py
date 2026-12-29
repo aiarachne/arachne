@@ -38,6 +38,9 @@ MAX_HISTORY_RECORDS = 3
 MAX_TOOL_ROUNDS = 12
 MAX_TOOL_RESULT_CHARS = 30_000
 
+ALLOWED_PATCH_TARGETS = {"autonomy", "service"}
+MAX_PATCH_BODY_CHARS = 20_000
+
 MAX_MEMORY_ITEMS = 3
 MAX_MEMORY_ITEM_CHARS = 4_000
 
@@ -141,6 +144,69 @@ def validate_memory_items(items: Any) -> List[Dict[str, str]]:
     return validated
 
 
+def validate_patch_intent(intent: Any) -> Dict[str, str]:
+    """Validate model-selected patch metadata before system hydration."""
+    if not isinstance(intent, dict):
+        raise ValueError("patch_intent must be an object.")
+
+    target = intent.get("target")
+    title = intent.get("title")
+    summary = intent.get("summary")
+
+    if target not in ALLOWED_PATCH_TARGETS:
+        raise ValueError("patch_intent target must be autonomy or service.")
+    if not isinstance(title, str) or not title.strip() or len(title) > 256:
+        raise ValueError("patch_intent requires a bounded nonempty title.")
+    if not isinstance(summary, str) or not summary.strip() or len(summary) > 4_000:
+        raise ValueError("patch_intent requires a bounded nonempty summary.")
+
+    return {
+        "target": target,
+        "title": title.strip(),
+        "summary": summary.strip(),
+    }
+
+
+def hydrate_patch_intent(intent: Dict[str, str]) -> Dict[str, str]:
+    """
+    Bind a proposal to the protected system's current target HEAD.
+
+    The model selects the intended target, but never has to faithfully copy
+    a SHA. validate_proposal() checks it again immediately before submission.
+    """
+    targets = patch_target_status()
+    return {
+        **intent,
+        "base_sha": targets[intent["target"]]["base_sha"],
+    }
+
+
+def parse_patch_draft(text: str) -> Dict[str, str]:
+    """Extract a readable proposal body and exactly one fenced Git diff."""
+    body = markdown_section(text, "Proposal body")
+    patch_section = markdown_section(text, "Patch")
+
+    if body is None or not body.strip():
+        raise ValueError("Patch draft omitted a nonempty ## Proposal body.")
+    if len(body) > MAX_PATCH_BODY_CHARS:
+        raise ValueError("Patch proposal body exceeds size limit.")
+    if patch_section is None:
+        raise ValueError("Patch draft omitted ## Patch.")
+
+    match = re.fullmatch(
+        r"\s*```diff[ \t]*\n(.*?)^```[ \t]*\s*",
+        patch_section,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    if not match:
+        raise ValueError(
+            "## Patch must contain exactly one fenced ```diff block and no "
+            "other text."
+        )
+
+    patch = match.group(1).strip() + "\n"
+    return {"body": body.strip(), "patch": patch}
+
 def parse_final_response(text: str) -> Optional[Dict[str, Any]]:
     print(text)
     
@@ -156,8 +222,8 @@ def parse_final_response(text: str) -> Optional[Dict[str, Any]]:
 
     if new_tasks is not None and not isinstance(new_tasks, list):
         raise ValueError("Proposed follow-up tasks must be a JSON list.")
-    if patch_intent is not None and not isinstance(patch_intent, dict):
-        raise ValueError("Patch proposal intent must be a JSON object.")
+    if patch_intent is not None:
+        patch_intent = validate_patch_intent(patch_intent)
 
     return {
         "report": text,          # Preserve the complete human-readable record.
@@ -292,15 +358,70 @@ def execute_tool(repo: Path, request: Dict[str, Any]) -> Dict[str, Any]:
     
     raise ValueError("Unknown tool action.")
 
+def _validate_patch_path(path: str, prefix: str) -> None:
+    if not path.startswith(prefix):
+        raise ValueError(f"Patch path must begin with {prefix}: {path}")
+
+    relative = path[len(prefix):]
+    if (
+        not relative
+        or relative.startswith("/")
+        or "\\" in relative
+        or any(part in {"", ".", "..", ".git"} for part in relative.split("/"))
+    ):
+        raise ValueError(f"Unsafe patch path: {path}")
+
+
+def _validate_patch_paths(patch: str) -> None:
+    """
+    Permit only ordinary a/<path>, b/<path>, and exact /dev/null headers.
+
+    This deliberately supports additions and deletions without broadly
+    rejecting strings containing '/dev/'.
+    """
+    for chunk in re.split(r"(?m)(?=^diff --git )", patch):
+        if not chunk.strip():
+            continue
+
+        lines = chunk.splitlines()
+        if len(lines) < 3:
+            raise ValueError("Each diff section must include file headers.")
+
+        git_match = re.fullmatch(
+            r"diff --git a/([^\s]+) b/([^\s]+)",
+            lines[0],
+        )
+        if not git_match:
+            raise ValueError(f"Invalid diff --git header: {lines[0]}")
+
+        _validate_patch_path("a/" + git_match.group(1), "a/")
+        _validate_patch_path("b/" + git_match.group(2), "b/")
+
+        old_header = next((line for line in lines if line.startswith("--- ")), None)
+        new_header = next((line for line in lines if line.startswith("+++ ")), None)
+        if old_header is None or new_header is None:
+            raise ValueError("Each diff section must include --- and +++ headers.")
+
+        old_path = old_header[4:].split("\t", 1)[0]
+        new_path = new_header[4:].split("\t", 1)[0]
+
+        if old_path != "/dev/null":
+            _validate_patch_path(old_path, "a/")
+        if new_path != "/dev/null":
+            _validate_patch_path(new_path, "b/")
+
 
 def validate_proposal(proposal: Dict[str, Any]) -> Dict[str, Any]:
-    ALLOWED_PATCH_TARGETS = {"autonomy", "service"}
-
     required = ("base_sha", "title", "body", "summary", "patch")
-    if not isinstance(proposal, dict) or any(not isinstance(proposal.get(key), str) for key in required):
-        raise ValueError("Proposal has missing or invalid required fields: " + json.dumps(proposal))
+    if (
+        not isinstance(proposal, dict)
+        or any(not isinstance(proposal.get(key), str) for key in required)
+    ):
+        raise ValueError("Proposal has missing or invalid required fields.")
+
     if proposal.get("target") not in ALLOWED_PATCH_TARGETS:
         raise ValueError("patch_proposal target must be autonomy or service.")
+
     target = proposal["target"]
     targets = patch_target_status()
     if proposal["base_sha"] != targets[target]["base_sha"]:
@@ -309,17 +430,20 @@ def validate_proposal(proposal: Dict[str, Any]) -> Dict[str, Any]:
     patch = proposal["patch"]
     if len(patch) > 200_000 or not patch.startswith("diff --git "):
         raise ValueError("Proposal must contain a bounded standard unified Git diff.")
-    if "\n../" in patch or " /dev/" in patch or ".git/" in patch:
-        raise ValueError("Proposal contains a forbidden patch path:" + patch)
 
-    if re.search(r"(?m)^index\s+[0-9a-f]+\.\.[0-9a-f]+(?:\s+\d{6})?\s*$", patch):
-        raise ValueError(
-            "Proposal must omit Git index metadata; protected Git validates "
-            "the patch against the actual base."
-        )
-    
-    proposal["patch_sha256"] = hashlib.sha256(patch.encode("utf-8")).hexdigest()
+    if re.search(
+        r"(?m)^index\s+[0-9a-f]+\.\.[0-9a-f]+(?:\s+\d{6})?\s*$",
+        patch,
+    ):
+        raise ValueError("Proposal must omit Git index metadata.")
+
+    _validate_patch_paths(patch)
+
+    proposal["patch_sha256"] = hashlib.sha256(
+        patch.encode("utf-8")
+    ).hexdigest()
     return proposal
+
 
 def get_tool_decision(messages, attempt=1):
     response = llm_call(
@@ -454,54 +578,68 @@ def decide(repo: Path, task: Dict[str, Any], history: List[Dict[str, Any]]) -> D
 def get_patch(messages, intent, attempt=1):
     patch_messages = messages + [{
         "role": "user",
-        "content": json.dumps({
-            "request": "Produce a patch proposal only, as a JSON dictionary.",
-            "patch_intent": intent,
-            "contract": {
-                "required_fields": [
-                    "base_sha", "body", "patch"
-                ],
-                "optional_fields": [ "revision_of" ],
-                "patch_must_be": (
-                    "unified Git diff with diff --git and ---/+++ headers, "
-                    "but without any index <old>..<new> metadata line"
-                ),
-                "revision_of_note": "If this is a revision of a patch for which changes were requested, include the proposal ID under revision_of.",
-                "no_markdown_fence": True,
-                "new_file_note": (
-                    "For a new file use --- /dev/null and +++ b/<path>. "
-                    "Do not invent blob hashes or index lines."
-                ),
-            },
-        }),
+def get_patch(messages, intent, attempt=1):
+    hydrated_intent = hydrate_patch_intent(intent)
+
+    patch_messages = messages + [{
+        "role": "user",
+        "content": f"""
+Prepare the patch proposal as readable Markdown, not JSON.
+
+The selected target is `{hydrated_intent["target"]}`. The protected system has
+bound this proposal to base SHA `{hydrated_intent["base_sha"]}`. Do not repeat,
+select, or modify either value.
+
+Use exactly these headings:
+
+## Proposal body
+
+Write the human-readable PR/proposal description: rationale, scope, safety
+considerations, and tests run or not run. Do not claim tests were run unless
+they were actually run.
+
+## Patch
+
+Include exactly one fenced `diff` block containing a complete standard unified
+Git diff. It must begin with `diff --git`, contain `---` and `+++` headers, and
+must not contain Git `index <old>..<new>` metadata.
+
+For a new file, use `--- /dev/null` and `+++ b/path`.
+For a deleted file, use `--- a/path` and `+++ /dev/null`.
+Do not modify `.git` paths, use path traversal, or include Markdown outside
+the two required sections.
+""".strip(),
     }]
 
     response = llm_call(
         purpose="layer3-patch-writing",
         messages=patch_messages,
-        max_output_tokens=8192,
+        max_output_tokens=8_192,
         timeout_seconds=150,
-        # response_schema=PATCH_PROPOSAL_SCHEMA, if supported by client
     )
-    try:
-        proposal = json.loads(response["text"].strip("`json")) | intent
-    except json.JSONDecodeError as exc:
-        if attempt == 1:
-            return get_patch(messages + [{"role": "assistant", "content": response["text"]},
-                                         {"role": "user", "content": "Sorry, there was a JSON decode error. Can you try again?"}],
-                             intent, attempt=2)
-        
-        raise ValueError("LLM returned non-JSON get_patch output" + response["text"]) from exc
 
     try:
+        draft = parse_patch_draft(response["text"])
+        proposal = {**hydrated_intent, **draft}
         return validate_proposal(proposal)
     except ValueError as exc:
         if attempt == 1:
-            return get_patch(messages + [{"role": "assistant", "content": response["text"]},
-                                         {"role": "user", "content": f"Sorry, there was a problem with your proposal: {exc}. Can you try again?"}],
-                             intent, attempt=2)
-        
-        raise exc
+            return get_patch(
+                patch_messages + [
+                    {"role": "assistant", "content": response["text"]},
+                    {
+                        "role": "user",
+                        "content": (
+                            "The prior patch draft was invalid: "
+                            f"{exc} Return a corrected complete Markdown draft "
+                            "using the required headings and one `diff` block."
+                        ),
+                    },
+                ],
+                intent,
+                attempt=2,
+            )
+        raise
 
 
 def tool_phase_prompt() -> str:
@@ -584,10 +722,9 @@ Write None. or include exactly one json fenced block:
 }
 ```
 
-A patch, if subsequently requested, must be a bounded standard unified Git diff
-against the selected target’s exact base SHA. Do not propose changes to secrets,
-.git files, generated artifacts, or dependency lockfiles unless directly
-necessary.
+The protected system—not you—binds a later patch proposal to the current
+base SHA for the selected target. A later patch draft will be requested in
+readable Markdown, with its diff in one fenced `diff` block.
 """.strip()
 
 def _bounded_supervisor_text(value: Any, maximum: int = 2_000) -> str:
