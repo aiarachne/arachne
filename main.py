@@ -599,9 +599,6 @@ def decide(repo: Path, task: Dict[str, Any], history: List[Dict[str, Any]]) -> D
 
     
 def get_patch(messages, intent, attempt=1):
-    patch_messages = messages + [{
-        "role": "user",
-def get_patch(messages, intent, attempt=1):
     hydrated_intent = hydrate_patch_intent(intent)
 
     patch_messages = messages + [{
