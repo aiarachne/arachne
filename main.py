@@ -298,6 +298,18 @@ def initial_context(
     task: Dict[str, Any],
     history: List[Dict[str, Any]],
 ) -> str:
+    # This refreshes/initializes chatwrap before tools or the manifest expose it.
+    target_statuses = patch_target_status()
+
+    targets = []
+    for target, status in target_statuses.items():
+        targets.append({
+            "target": target,
+            "repository": status["repository"],
+            "base_branch": status["base_branch"],
+            "base_sha": status["base_sha"],
+        })
+        
     task_summary = {
         "id": task.get("task_id"),
         "title": task.get("title"),
