@@ -988,7 +988,7 @@ def import_supervisor_messages(paths) -> Dict[str, int]:
 
 def run_cycle(repo: Path, home: Path, layer3_state: Path) -> int:
     ## Check that we have sufficient budget
-    budget = client.get_budget_status()
+    budget = get_budget_status()
     if budget["remaining_usd"] <= 0.10 * budget["monthly_budget_usd"]:
         print("Remaining budget is at or below $2.00.")
         return 0
