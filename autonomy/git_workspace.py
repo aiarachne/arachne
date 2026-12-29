@@ -29,6 +29,9 @@ TARGETS = {
     },
 }
 
+class GitWorkspaceError(RuntimeError):
+    pass
+
 
 def git(*args: str, cwd: Path) -> str:
     env = {
@@ -36,16 +39,30 @@ def git(*args: str, cwd: Path) -> str:
         "HOME": os.environ.get("HOME", str(cwd)),
         "GIT_TERMINAL_PROMPT": "0",
     }
-    result = subprocess.run(
-        ["git", *args],
-        cwd=str(cwd),
-        env=env,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=180,
-        check=True,
-    )
+
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=str(cwd),
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=180,
+            check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        stderr = (exc.stderr or "").strip()[-4_000:]
+        raise GitWorkspaceError(
+            "Git workspace command failed: git {}\n{}"
+            .format(" ".join(args), stderr or "(no Git stderr)")
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise GitWorkspaceError(
+            "Git workspace command timed out: git {}"
+            .format(" ".join(args))
+        ) from exc
+
     return result.stdout.strip()
 
 
