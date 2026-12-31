@@ -480,7 +480,7 @@ def get_tool_decision(messages, allowed_actions, attempt=1):
                         ),
                     },
                 ],
-                allowed_actions
+                allowed_actions,
                 attempt=2,
             )
         raise ValueError("LLM returned non-JSON tool response.") from exc
