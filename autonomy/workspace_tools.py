@@ -135,7 +135,6 @@ def generate_validated_diff(workspace: TemporaryTargetWorktree) -> str:
                 cwd=clean,
                 input=patch,
                 text=True,
-                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 timeout=30,
