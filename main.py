@@ -28,8 +28,12 @@ from autonomy.client import (
     get_budget_status
 )
 from autonomy import tasks, repo_tools
-from autonomy.git_workspace import patch_target_status
 from autonomy.service.runtime_config import load_runtime_config
+from autonomy.git_workspace import (
+    patch_target_status,
+    temporary_target_worktree,
+)
+from autonomy import workspace_tools
 
 load_dotenv()
 
@@ -156,7 +160,7 @@ def validate_patch_intent(intent: Any) -> Dict[str, str]:
     summary = intent.get("summary")
 
     if target not in ALLOWED_PATCH_TARGETS:
-        raise ValueError("patch_intent target must be autonomy or service.")
+        raise ValueError("patch_intent target must be autonomy, service, or chatwrap.")
     if not isinstance(title, str) or not title.strip() or len(title) > 256:
         raise ValueError("patch_intent requires a bounded nonempty title.")
     if not isinstance(summary, str) or not summary.strip() or len(summary) > 4_000:
@@ -181,33 +185,6 @@ def hydrate_patch_intent(intent: Dict[str, str]) -> Dict[str, str]:
         **intent,
         "base_sha": targets[intent["target"]]["base_sha"],
     }
-
-
-def parse_patch_draft(text: str) -> Dict[str, str]:
-    """Extract a readable proposal body and exactly one fenced Git diff."""
-    body = markdown_section(text, "Proposal body")
-    patch_section = markdown_section(text, "Patch")
-
-    if body is None or not body.strip():
-        raise ValueError("Patch draft omitted a nonempty ## Proposal body.")
-    if len(body) > MAX_PATCH_BODY_CHARS:
-        raise ValueError("Patch proposal body exceeds size limit.")
-    if patch_section is None:
-        raise ValueError("Patch draft omitted ## Patch.")
-
-    match = re.fullmatch(
-        r"\s*```diff[ \t]*\n(.*?)^```[ \t]*\s*",
-        patch_section,
-        flags=re.MULTILINE | re.DOTALL,
-    )
-    if not match:
-        raise ValueError(
-            "## Patch must contain exactly one fenced ```diff block and no "
-            "other text."
-        )
-
-    patch = match.group(1).strip() + "\n"
-    return {"body": body.strip(), "patch": patch}
 
 def parse_final_response(text: str) -> Optional[Dict[str, Any]]:
     print(text)
@@ -363,10 +340,7 @@ create a pull request, or deploy anything.
 
 {yaml_text(targets)}
 
-For target `chatwrap`, inspect the checked-out `chatwrap/` submodule, but
-write patch file paths relative to that repository's root. For example, use
-`diff --git a/chatwrap_module.py b/chatwrap_module.py`, NOT
-`diff --git a/chatwrap/chatwrap_module.py b/chatwrap/chatwrap_module.py`.
+For target `chatwrap`, inspect the checked-out `chatwrap/` submodule.
 
 A `chatwrap` proposal changes `aiarachne/chatwrap`; it does not update the
 parent repository's submodule gitlink. Updating the parent gitlink is a later,
@@ -464,7 +438,7 @@ def validate_proposal(proposal: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("Proposal has missing or invalid required fields.")
 
     if proposal.get("target") not in ALLOWED_PATCH_TARGETS:
-        raise ValueError("patch_proposal target must be autonomy or service.")
+        raise ValueError("patch_proposal target must be autonomy, service, or chatwrap.")
 
     target = proposal["target"]
     targets = patch_target_status()
@@ -475,12 +449,6 @@ def validate_proposal(proposal: Dict[str, Any]) -> Dict[str, Any]:
     if len(patch) > 200_000 or not patch.startswith("diff --git "):
         raise ValueError("Proposal must contain a bounded standard unified Git diff.")
 
-    if re.search(
-        r"(?m)^index\s+[0-9a-f]+\.\.[0-9a-f]+(?:\s+\d{6})?\s*$",
-        patch,
-    ):
-        raise ValueError("Proposal must omit Git index metadata.")
-
     _validate_patch_paths(patch)
 
     proposal["patch_sha256"] = hashlib.sha256(
@@ -489,7 +457,7 @@ def validate_proposal(proposal: Dict[str, Any]) -> Dict[str, Any]:
     return proposal
 
 
-def get_tool_decision(messages, attempt=1):
+def get_tool_decision(messages, allowed_actions, attempt=1):
     response = llm_call(
         purpose="layer3-task-investigation",
         messages=messages,
@@ -512,6 +480,7 @@ def get_tool_decision(messages, attempt=1):
                         ),
                     },
                 ],
+                allowed_actions
                 attempt=2,
             )
         raise ValueError("LLM returned non-JSON tool response.") from exc
@@ -519,13 +488,12 @@ def get_tool_decision(messages, attempt=1):
     if not isinstance(decision, dict) or not isinstance(decision.get("action"), str):
         raise ValueError("Tool response omitted action.")
 
-    allowed = {"list_dir", "read_file", "search", "inventory", "finalize"}
-    if decision["action"] not in allowed:
+    if decision["action"] not in allowed_actions:
         raise ValueError(f"Unknown tool action: {decision['action']}")
 
     return response, decision
 
-def get_final_response(messages, attempt=1) -> Dict[str, Any]:
+def get_final_response(messages, task, attempt=1) -> Dict[str, Any]:
     response = llm_call(
         purpose="layer3-task-finalization",
         messages=messages,
@@ -540,6 +508,7 @@ def get_final_response(messages, attempt=1) -> Dict[str, Any]:
                 proposal = get_patch(
                     messages + [{"role": "assistant", "content": response["text"]}],
                     final["patch_intent"],
+                    task_id=task["task_id"],  # requires passing task_id into get_final_response
                 )
                 final["patch_proposal"] = proposal
             return final
@@ -561,6 +530,7 @@ def get_final_response(messages, attempt=1) -> Dict[str, Any]:
                 ),
             },
         ],
+        task
         attempt=2,
     )
 
@@ -576,12 +546,12 @@ def decide(repo: Path, task: Dict[str, Any], history: List[Dict[str, Any]]) -> D
     messages.append({"role": "user", "content": tool_phase_prompt()})
 
     for _ in range(MAX_TOOL_ROUNDS):
-        response, decision = get_tool_decision(messages)
+        response, decision = get_tool_decision(messages, {"list_dir", "read_file", "search", "inventory", "finalize"})
         messages.append({"role": "assistant", "content": response["text"]})
 
         if decision["action"] == "finalize":
             messages.append({"role": "user", "content": finalization_prompt()})
-            return get_final_response(messages)
+            return get_final_response(messages, task)
 
         try:
             result = execute_tool(repo, decision)
@@ -611,81 +581,76 @@ def decide(repo: Path, task: Dict[str, Any], history: List[Dict[str, Any]]) -> D
             '{"action": "finalize"} now.'
         ),
     })
-    _, decision = get_tool_decision(messages)
+    _, decision = get_tool_decision(messages, {"list_dir", "read_file", "search", "inventory", "finalize"})
     if decision["action"] != "finalize":
         raise ValueError("LLM did not finalize after reaching the tool limit.")
 
     messages.append({"role": "user", "content": finalization_prompt()})
-    return get_final_response(messages)
+    return get_final_response(messages, task)
 
     
-def get_patch(messages, intent, attempt=1):
-    hydrated_intent = hydrate_patch_intent(intent)
+def get_patch(messages, intent, task_id: str) -> Dict[str, str]:
+    hydrated = hydrate_patch_intent(intent)
 
-    patch_messages = messages + [{
-        "role": "user",
-        "content": f"""
-Prepare the patch proposal as readable Markdown, not JSON.
+    with temporary_target_worktree(
+        target=hydrated["target"],
+        base_sha=hydrated["base_sha"],
+        task_id=task_id,
+    ) as workspace:
+        edit_messages = messages + [{
+            "role": "user",
+            "content": workspace_edit_prompt(hydrated),
+        }]
 
-The selected target is `{hydrated_intent["target"]}`. The protected system has
-bound this proposal to base SHA `{hydrated_intent["base_sha"]}`. Do not repeat,
-select, or modify either value.
-
-Use exactly these headings:
-
-## Proposal body
-
-Write the human-readable PR/proposal description: rationale, scope, safety
-considerations, and tests run or not run. Do not claim tests were run unless
-they were actually run.
-
-## Patch
-
-Include exactly one fenced `diff` block containing a complete standard unified
-Git diff. It must begin with `diff --git`, contain `---` and `+++` headers, and
-must not contain Git `index <old>..<new>` metadata.
-
-For a new file, use `--- /dev/null` and `+++ b/path`.
-For a deleted file, use `--- a/path` and `+++ /dev/null`.
-
-If the selected target is `chatwrap`, the patch root is the `chatwrap`
-repository itself. Do not prefix file names with `chatwrap/`.
-
-Do not modify `.git` paths, use path traversal, or include Markdown outside
-the two required sections.
-""".strip(),
-    }]
-
-    response = llm_call(
-        purpose="layer3-patch-writing",
-        messages=patch_messages,
-        max_output_tokens=8_192,
-        timeout_seconds=150,
-    )
-
-    try:
-        draft = parse_patch_draft(response["text"])
-        proposal = {**hydrated_intent, **draft}
-        return validate_proposal(proposal)
-    except ValueError as exc:
-        if attempt == 1:
-            return get_patch(
-                patch_messages + [
-                    {"role": "assistant", "content": response["text"]},
-                    {
-                        "role": "user",
-                        "content": (
-                            "The prior patch draft was invalid: "
-                            f"{exc} Return a corrected complete Markdown draft "
-                            "using the required headings and one `diff` block."
-                        ),
-                    },
-                ],
-                intent,
-                attempt=2,
+        for _ in range(MAX_TOOL_ROUNDS):
+            response, decision = get_tool_decision(
+                edit_messages,
+                {"read_file", "apply_edit", "show_diff", "finalize"},
             )
-        raise
+            edit_messages.append({"role": "assistant", "content": response["text"]})
 
+            if decision["action"] == "finalize":
+                patch = workspace_tools.generate_validated_diff(workspace)
+
+                # Initially, an honest host-generated body is better than
+                # another unvalidated model-generated patch format.
+                body = (
+                    f"## Summary\n\n{hydrated['summary']}\n\n"
+                    "## Validation\n\n"
+                    "- Generated by Git from an isolated detached worktree.\n"
+                    "- `git diff --check` passed.\n"
+                    "- `git apply --check` passed in a clean same-base worktree.\n"
+                )
+
+                return validate_proposal({
+                    **hydrated,
+                    "body": body,
+                    "patch": patch,
+                })
+
+            try:
+                result = execute_workspace_tool(workspace, decision)
+                tool_response = {
+                    "ok": True,
+                    "action": decision["action"],
+                    "result": result,
+                }
+            except (workspace_tools.WorkspaceToolError, KeyError, TypeError,
+                    ValueError) as exc:
+                tool_response = {
+                    "ok": False,
+                    "action": decision["action"],
+                    "error": str(exc),
+                }
+
+            edit_messages.append({
+                "role": "user",
+                "content": json.dumps(
+                    {"tool_result": tool_response}, ensure_ascii=False
+                )[:MAX_TOOL_RESULT_CHARS],
+            })
+
+    raise ValueError("Editing action limit reached without finalization.")
 
 def tool_phase_prompt() -> str:
     return """
@@ -768,8 +733,36 @@ Write None. or include exactly one json fenced block:
 ```
 
 The protected system—not you—binds a later patch proposal to the current
-base SHA for the selected target. A later patch draft will be requested in
-readable Markdown, with its diff in one fenced `diff` block.
+base SHA for the selected target. As a later sterp, a patch will be requested.
+""".strip()
+
+def workspace_edit_prompt(intent: Dict[str, str]) -> str:
+    return f"""
+You may now make a bounded patch proposal for target `{intent["target"]}`.
+
+A protected host created an isolated detached worktree at the selected base
+revision. You cannot provide patch text. The host will generate the Git diff.
+
+Return exactly one JSON tool-action object, with no Markdown.
+
+Allowed actions:
+- {{"action":"read_file","path":"relative/file.py","start_line":1,"end_line":200}}
+- {{"action":"apply_edit","path":"relative/file.py",
+   "old_text":"exact unique existing text","new_text":"replacement text"}}
+- {{"action":"show_diff"}}
+- {{"action":"finalize"}}
+
+Rules:
+- Use repository-relative paths only.
+- Prefer small `apply_edit` actions.
+- `old_text` must match exactly once.
+- Inspect relevant files before editing.
+- Use `show_diff` before `finalize`.
+- Do not claim tests were run: this initial editing phase has no test tool.
+- Finalize only when the intended nonempty change is complete.
+
+The host rejects path escapes, symlinks, `.git`, empty diffs, malformed diffs,
+and patches that do not apply to a clean worktree at the same base SHA.
 """.strip()
 
 def _bounded_supervisor_text(value: Any, maximum: int = 2_000) -> str:
@@ -1143,6 +1136,29 @@ def import_supervisor_messages(paths) -> Dict[str, int]:
 
     return result
 
+def execute_workspace_tool(workspace, request: Dict[str, Any]) -> Dict[str, Any]:
+    action = request.get("action")
+
+    if action == "read_file":
+        return workspace_tools.read_file(
+            workspace,
+            request["path"],
+            request.get("start_line", 1),
+            request.get("end_line", 300),
+        )
+
+    if action == "apply_edit":
+        return workspace_tools.apply_edit(
+            workspace,
+            request["path"],
+            request["old_text"],
+            request["new_text"],
+        )
+
+    if action == "show_diff":
+        return workspace_tools.show_diff(workspace)
+
+    raise ValueError("Unknown workspace tool action.")
 
 def run_cycle(repo: Path, home: Path, layer3_state: Path) -> int:
     ## Check that we have sufficient budget

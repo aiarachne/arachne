@@ -1,8 +1,17 @@
 import os
 import subprocess
 from pathlib import Path
+import contextlib
+import secrets
+import shutil
+import stat
+import tempfile
+from dataclasses import dataclass
+from typing import Iterator
 
 from .service.runtime_config import load_runtime_config
+
+WORKTREE_TIMEOUT_SECONDS = 45
 
 FORK_URL = "https://github.com/aiarachne/arachne.git"
 UPSTREAM_URL = "https://github.com/jrising/arachne.git"
@@ -144,3 +153,109 @@ def patch_target_status() -> dict:
             "base_sha": git("rev-parse", base_ref, cwd=target_repo),
         }
     return result
+
+def _run_git(args: list[str], *, cwd: Path, timeout: int = WORKTREE_TIMEOUT_SECONDS) -> str:
+    """Run a fixed Git command with no user-controlled shell."""
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(cwd),  # Do not load a user's global Git config.
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_OPTIONAL_LOCKS": "0",
+    }
+    try:
+        completed = subprocess.run(
+            ["git", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=cwd,
+            env=env,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+            check=True,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        detail = getattr(exc, "stderr", "") or ""
+        raise GitWorkspaceError(
+            f"Git command failed: git {' '.join(args)}: {detail[-4000:]}"
+        ) from exc
+    return completed.stdout
+
+
+@dataclass(frozen=True)
+class TemporaryTargetWorktree:
+    target: str
+    base_sha: str
+    source_repo: Path
+    path: Path
+
+
+def target_repo_for(target: str) -> Path:
+    """Return the persistent repository from which a detached worktree is made."""
+    if target not in TARGETS:
+        raise GitWorkspaceError(f"Unknown patch target: {target}")
+
+    parent = ensure_agent_repo()
+    return ensure_chatwrap_repo(parent) if target == "chatwrap" else parent
+
+
+@contextlib.contextmanager
+def temporary_target_worktree(
+    *,
+    target: str,
+    base_sha: str,
+    task_id: str,
+) -> Iterator[TemporaryTargetWorktree]:
+    """
+    Create an isolated detached worktree at exactly base_sha.
+
+    Git necessarily creates temporary administrative worktree metadata in the
+    source repository's common Git directory. `worktree remove --force` removes
+    it again; no branch, checkout, commit, remote, or source file is modified.
+    """
+    source_repo = target_repo_for(target)
+
+    actual_sha = _run_git(["rev-parse", f"{base_sha}^{{commit}}"], cwd=source_repo).strip()
+    if actual_sha != base_sha:
+        raise GitWorkspaceError("base_sha must resolve to one exact commit SHA.")
+
+    config = load_runtime_config()
+    root = config.layer3_home / "worktrees"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
+
+    safe_task_id = "".join(
+        c if c.isalnum() or c in {"-", "_"} else "_"
+        for c in task_id
+    )[:80] or "task"
+    path = root / f"{safe_task_id}-{secrets.token_hex(8)}"
+
+    try:
+        _run_git(
+            ["worktree", "add", "--detach", "--force", str(path), base_sha],
+            cwd=source_repo,
+        )
+        os.chmod(path, 0o700)
+
+        head = _run_git(["rev-parse", "HEAD"], cwd=path).strip()
+        if head != base_sha:
+            raise GitWorkspaceError(
+                f"Detached worktree HEAD mismatch: expected {base_sha}, got {head}"
+            )
+
+        yield TemporaryTargetWorktree(
+            target=target,
+            base_sha=base_sha,
+            source_repo=source_repo,
+            path=path,
+        )
+    finally:
+        # `remove` is preferred because it cleans common-dir worktree metadata.
+        try:
+            if path.exists():
+                _run_git(["worktree", "remove", "--force", str(path)], cwd=source_repo)
+        finally:
+            # Defensive cleanup if Git itself failed partway through creation/removal.
+            shutil.rmtree(path, ignore_errors=True)
+            _run_git(["worktree", "prune"], cwd=source_repo)

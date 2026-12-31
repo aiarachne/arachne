@@ -463,9 +463,6 @@ def create_voice_blueprint(system_message: str):
         past_messages = ensure_profile_log_marker(log_path, profile)
 
         try:
-            print("HERE")
-            print(past_messages)
-
             stream = stream_text(
                 input_text,
                 [m for m in past_messages if m.get("role") != "memory"],
