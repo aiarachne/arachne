@@ -530,7 +530,7 @@ def get_final_response(messages, task, attempt=1) -> Dict[str, Any]:
                 ),
             },
         ],
-        task
+        task,
         attempt=2,
     )
 
