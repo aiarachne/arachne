@@ -12,8 +12,6 @@ import numpy as np
 from pypdf import PdfReader
 
 from chatwrap import chatlog, streaming
-import memory
-import memory.default, memory.integration_short_term
 import utils
 from utils import fillin_training_end, chat_tokens, chat_tokens_each, chat_tokens_one
 

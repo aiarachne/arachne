@@ -43,6 +43,5 @@ def build_memory_block(
     # Add current user input as the newest message
     convo.add_message("user", input_text)
 
-
     # Refresh prompt block based on full current state
     return convo.refresh_prompt_block(query=input_text)

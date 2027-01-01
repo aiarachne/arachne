@@ -6,7 +6,7 @@ Run one bounded codebase-exploration cycle, then exit.
 All mutable agent state lives under --home/state.
 """
 
-import re, json, os
+import re, json, os, random
 import subprocess
 import sys
 import uuid
@@ -25,7 +25,8 @@ from autonomy.client import (
     leave_for_user,
     llm_call,
     submit_patch_proposal,
-    get_budget_status
+    get_budget_status,
+    DEFAULT_TIMEOUT_SECONDS
 )
 from autonomy import tasks, repo_tools
 from autonomy.service.runtime_config import load_runtime_config
@@ -34,6 +35,9 @@ from autonomy.git_workspace import (
     temporary_target_worktree,
 )
 from autonomy import workspace_tools
+
+import memory.default
+from memory import integration_short_term, integration_long_term
 
 load_dotenv()
 
@@ -78,10 +82,37 @@ create useful follow-up tasks when justified, and propose pull requests rather
 than assuming changes are deployed. A superego AI supervises your activity.
 """.strip()
 
+ltm = memory.default.create_long_term()
+last_conversation_start = datetime.now()
+last_conversation = []
+
+def llm_call_withmem(
+    messages: List[Dict[str, str]],
+    purpose: str,
+    max_output_tokens: int = 800,
+    timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+) -> Dict[str, Any]:
+    global last_conversation
+
+    stm = integration_short_term.build_memory_block(
+        ltm,
+        user_id=random.choice(['arachne', 'jar']),
+        input_text=messages[-1]['content'],
+        past_messages=messages[:-1]
+    )
+    
+    newmessages = [{'role': 'system',
+                    'content': messages[0]['content'] + "\n" + stm}] + messages[1:]
+    response = llm_call(newmessages, purpose, max_output_tokens, timeout_seconds)
+
+    last_conversation = messages + [{'role': 'assistant', 'content': response["text"]}]
+
+    return response
+
 def get_initial_plan(
     messages: List[Dict[str, str]],
 ) -> Dict[str, Any]:
-    response = llm_call(
+    response = llm_call_withmem(
         purpose="layer3-task-planning",
         messages=messages + [{
             "role": "user",
@@ -459,7 +490,7 @@ def validate_proposal(proposal: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def get_tool_decision(messages, allowed_actions, attempt=1):
-    response = llm_call(
+    response = llm_call_withmem(
         purpose="layer3-task-investigation",
         messages=messages,
         max_output_tokens=4_096,
@@ -495,7 +526,7 @@ def get_tool_decision(messages, allowed_actions, attempt=1):
     return response, decision
 
 def get_final_response(messages, task, attempt=1) -> Dict[str, Any]:
-    response = llm_call(
+    response = llm_call_withmem(
         purpose="layer3-task-finalization",
         messages=messages,
         max_output_tokens=8_192,
@@ -1283,6 +1314,21 @@ def run_cycle(repo: Path, home: Path, layer3_state: Path) -> int:
         )
 
         print("Completed task {}.".format(task_id))
+
+        try:
+            integration_long_term.ingest_conversation(
+                ltm, user_id='arachne',
+                conversation_id=str(uuid.uuid4()),
+                messages=last_conversation,
+                started_at=last_conversation_start,
+                ended_at=datetime.now()
+            )
+
+            ltm.consolidate_user_memory_incremental('arachne', memory_batch_size=40, task_batch_size=15)
+        except Exception as ex:
+            print("Failed to ingest memory.")
+            print(ex)
+
         return 0
 
     except KernelError as exc:
