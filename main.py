@@ -82,7 +82,8 @@ create useful follow-up tasks when justified, and propose pull requests rather
 than assuming changes are deployed. A superego AI supervises your activity.
 """.strip()
 
-ltm = memory.autonomy.create_long_term()
+config = load_runtime_config()
+ltm = memory.autonomy.create_long_term(config.layer3_state)
 last_conversation_start = datetime.now()
 last_conversation = []
 
@@ -1361,5 +1362,4 @@ def run_cycle(repo: Path, home: Path, layer3_state: Path) -> int:
         raise
 
 if __name__ == "__main__":
-    config = load_runtime_config()
     raise SystemExit(run_cycle(Path.cwd().resolve(), config.layer3_home.resolve(), config.layer3_state.resolve()))
