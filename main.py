@@ -6,7 +6,7 @@ Run one bounded codebase-exploration cycle, then exit.
 All mutable agent state lives under --home/state.
 """
 
-import re, json, os, random
+import re, json, os
 import subprocess
 import sys
 import uuid
@@ -36,7 +36,7 @@ from autonomy.git_workspace import (
 )
 from autonomy import workspace_tools
 
-import memory.default
+import memory.autonomy
 from memory import integration_short_term, integration_long_term
 
 load_dotenv()
@@ -82,7 +82,7 @@ create useful follow-up tasks when justified, and propose pull requests rather
 than assuming changes are deployed. A superego AI supervises your activity.
 """.strip()
 
-ltm = memory.default.create_long_term()
+ltm = memory.autonomy.create_long_term()
 last_conversation_start = datetime.now()
 last_conversation = []
 
@@ -96,7 +96,7 @@ def llm_call_withmem(
 
     stm = integration_short_term.build_memory_block(
         ltm,
-        user_id=random.choice(['arachne', 'jar']),
+        user_id='arachne',
         input_text=messages[-1]['content'],
         past_messages=messages[:-1]
     )
