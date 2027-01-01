@@ -1,5 +1,218 @@
 """Durable, dependency-aware Layer-3 task storage."""
 
+import contextlib
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from flask import Blueprint, current_app, jsonify, request
+
+tasks_bp = Blueprint("tasks_bp", __name__)
+
+
+@contextlib.contextmanager
+def lock_state(layer3_state: Path):
+    lock_file = layer3_state / ".tasks.lock"
+    layer3_state.mkdir(parents=True, exist_ok=True)
+    with open(lock_file, "a", encoding="utf-8") as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+def get_task_paths(state_dir: Optional[Path] = None) -> Dict[str, Path]:
+    if state_dir is None:
+        base = os.getenv("AUTONOMY_STATE_DIR")
+        if base:
+            state_dir = Path(base)
+        elif current_app:
+            state_dir = Path(current_app.config.get("AUTONOMY_STATE_DIR", "autonomy/state"))
+        else:
+            state_dir = Path("autonomy/state")
+    return ensure_state(state_dir)
+
+
+def audit_log(paths: Dict[str, Path], action: str, details: Dict[str, Any]) -> None:
+    audit_file = paths["state"] / "audit.jsonl"
+    record = {
+        "timestamp": now(),
+        "action": action,
+        "details": details,
+    }
+    append_jsonl(audit_file, record)
+
+
+def get_idempotency_record(paths: Dict[str, Path], key: str) -> Optional[Dict[str, Any]]:
+    idemp_file = paths["state"] / "idempotency.jsonl"
+    for rec in read_jsonl(idemp_file):
+        if rec.get("key") == key:
+            return rec.get("response")
+    return None
+
+
+def save_idempotency_record(paths: Dict[str, Path], key: str, response: Dict[str, Any]) -> None:
+    idemp_file = paths["state"] / "idempotency.jsonl"
+    append_jsonl(idemp_file, {"key": key, "response": response, "created_at": now()})
+
+
+def verify_hmac_auth() -> bool:
+    key = os.getenv("AUTONOMY_TASK_BRIDGE_HMAC_KEY")
+    if not key and current_app:
+        key = current_app.config.get("AUTONOMY_TASK_BRIDGE_HMAC_KEY")
+    if not key:
+        return False
+    if isinstance(key, str):
+        secret = key.encode("utf-8")
+    else:
+        secret = key
+    supplied = (
+        request.headers.get("X-Signature")
+        or request.headers.get("X-Arachne-Signature")
+        or request.headers.get("X-HMAC-Signature")
+        or ""
+    )
+    raw_body = request.get_data(cache=True)
+    expected = hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(supplied.lower(), expected.lower())
+
+
+@tasks_bp.get("/autonomy/tasks/summary")
+def task_summary():
+    if not verify_hmac_auth():
+        return jsonify(error="unauthorized"), 401
+
+    paths = get_task_paths()
+    with lock_state(paths["state"]):
+        all_tasks = read_jsonl(paths["tasks"])
+        completed_tasks = read_jsonl(paths["completed"])
+
+    queued = [t for t in all_tasks if t.get("status") == "queued"]
+    running = [t for t in all_tasks if t.get("status") == "running"]
+
+    queued_sorted = sorted(queued, key=lambda t: (-int(t.get("priority", 0)), t.get("created_at", "")))
+
+    return jsonify(
+        counts={
+            "queued": len(queued),
+            "running": len(running),
+            "completed": len(completed_tasks),
+        },
+        high_priority=queued_sorted[:5],
+        running=running,
+    ), 200
+
+
+@tasks_bp.post("/autonomy/tasks/create")
+def task_create():
+    if not verify_hmac_auth():
+        return jsonify(error="unauthorized"), 401
+
+    idemp_key = request.headers.get("Idempotency-Key") or request.headers.get("X-Idempotency-Key")
+    paths = get_task_paths()
+
+    with lock_state(paths["state"]):
+        if idemp_key:
+            cached = get_idempotency_record(paths, idemp_key)
+            if cached:
+                return jsonify(cached["data"]), cached["status"]
+
+        data = request.get_json(silent=True) or {}
+        title = data.get("title")
+        description = data.get("description", "")
+        if not title or not isinstance(title, str):
+            res = (jsonify(error="title is required"), 400)
+            if idemp_key:
+                save_idempotency_record(paths, idemp_key, {"data": {"error": "title is required"}, "status": 400})
+            return res
+
+        priority = data.get("priority", 0)
+        kind = data.get("kind", "one_shot")
+        pretask_ids = data.get("pretask_ids")
+        eligible_at = data.get("eligible_at")
+        recurrence = data.get("recurrence")
+        task_id = data.get("task_id")
+
+        try:
+            task = create_task(
+                paths=paths,
+                title=title,
+                description=description,
+                priority=priority,
+                kind=kind,
+                pretask_ids=pretask_ids,
+                eligible_at=eligible_at,
+                recurrence=recurrence,
+                task_id=task_id,
+            )
+        except ValueError as exc:
+            res = (jsonify(error=str(exc)), 400)
+            if idemp_key:
+                save_idempotency_record(paths, idemp_key, {"data": {"error": str(exc)}, "status": 400})
+            return res
+
+        audit_log(paths, "create_task", {"task_id": task["task_id"], "title": title})
+        resp_data = {"ok": True, "task": task}
+        if idemp_key:
+            save_idempotency_record(paths, idemp_key, {"data": resp_data, "status": 201})
+        return jsonify(resp_data), 201
+
+
+@tasks_bp.post("/autonomy/tasks/reprioritize")
+def task_reprioritize():
+    if not verify_hmac_auth():
+        return jsonify(error="unauthorized"), 401
+
+    idemp_key = request.headers.get("Idempotency-Key") or request.headers.get("X-Idempotency-Key")
+    paths = get_task_paths()
+
+    with lock_state(paths["state"]):
+        if idemp_key:
+            cached = get_idempotency_record(paths, idemp_key)
+            if cached:
+                return jsonify(cached["data"]), cached["status"]
+
+        data = request.get_json(silent=True) or {}
+        updates = data.get("updates")
+        if not updates:
+            res = (jsonify(error="updates payload required"), 400)
+            if idemp_key:
+                save_idempotency_record(paths, idemp_key, {"data": {"error": "updates payload required"}, "status": 400})
+            return res
+
+        tasks = read_jsonl(paths["tasks"])
+        updated_ids = []
+
+        if isinstance(updates, dict):
+            update_map = updates
+        elif isinstance(updates, list):
+            update_map = {item["task_id"]: item["priority"] for item in updates if "task_id" in item and "priority" in item}
+        else:
+            update_map = {}
+
+        for task in tasks:
+            tid = task.get("task_id")
+            if tid in update_map:
+                task["priority"] = max(0, min(10, int(update_map[tid])))
+                updated_ids.append(tid)
+
+        if updated_ids:
+            write_jsonl(paths["tasks"], tasks)
+            audit_log(paths, "reprioritize_tasks", {"updated_ids": updated_ids, "updates": update_map})
+
+        resp_data = {"ok": True, "updated_count": len(updated_ids), "updated_ids": updated_ids}
+        if idemp_key:
+            save_idempotency_record(paths, idemp_key, {"data": resp_data, "status": 200})
+        return jsonify(resp_data), 200
+
+
 import json
 import os
 import uuid
